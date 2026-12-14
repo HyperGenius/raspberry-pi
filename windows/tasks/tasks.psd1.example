@@ -15,8 +15,9 @@
             Script = 'Copy-Recordings.ps1'      # a file in scripts\ ; the full path is filled in by Register-Tasks.ps1
 
             # Passed to the script as they are. -SleepAfter starts the SleepAfterCopy task below when the copy is done;
-            # -EncodeAfter queues the recordings in Amatsukaze first (scripts\Add-EncodeTasks.ps1).
-            Arguments = @('-DeleteAfterCopy', '-SleepAfter', '-EncodeAfter')
+            # -EncodeAfter queues the recordings in Amatsukaze first (scripts\Add-EncodeTasks.ps1);
+            # -ShortenNames saves "2026<year>10<month>13<day>21<hour>25<min>00<sec>-Title" as "20261013-Title".
+            Arguments = @('-DeleteAfterCopy', '-SleepAfter', '-EncodeAfter', '-ShortenNames')
 
             Triggers = @(
                 @{ Type = 'Daily'; At = '03:00' }
