@@ -46,6 +46,12 @@ EPGStation is checked again before every delete; if a recording has started or t
 the remaining files are copied but not deleted. Directories are never deleted.
 With -WhatIf nothing is copied or deleted; the files that would be are listed.
 
+.PARAMETER ShortenNames
+Shorten the timestamp at the start of a file name when saving it locally, e.g. "2026<nen>10<tsuki>13<nichi>21<ji>25<fun>00<byou>-Title.m2ts"
+(kanji for year, month, day, hour, minute, second) becomes "20261013-Title.m2ts". The time of day is dropped. If the shortened
+name is already used by a file of a different size, the original name is kept. Files already copied under the long name
+are copied again under the short one, so decide this before the first run.
+
 Exit code: 0 on success, 1 on a configuration/authentication error, an active recording,
 any failed file, or deletes stopped by a recording.
 #>
@@ -54,7 +60,8 @@ param(
     [switch]$SkipRecordingCheck,
     [switch]$DeleteAfterCopy,
     [switch]$SleepAfter,
-    [switch]$EncodeAfter
+    [switch]$EncodeAfter,
+    [switch]$ShortenNames
 )
 
 $ErrorActionPreference = 'Stop'
@@ -288,6 +295,19 @@ function Remove-RemoteFile {
     }
 }
 
+# "<Y>nen<M>tsuki<D>nichi<H>ji<M>fun<S>byou" at the start of a name -> "YYYYMMDD". Escapes keep this file ASCII (Windows PowerShell 5.1).
+function Get-LocalName([string]$name, [string]$local, [int64]$size) {
+    if (-not $ShortenNames) { return $name }
+    $short = [regex]::Replace($name, '^(\d{4})\u5E74(\d{1,2})\u6708(\d{1,2})\u65E5\d{1,2}\u6642\d{1,2}\u5206\d{1,2}\u79D2', {
+        param($m) '{0}{1:00}{2:00}' -f $m.Groups[1].Value, [int]$m.Groups[2].Value, [int]$m.Groups[3].Value
+    })
+    if ($short -eq $name) { return $name }
+    $path = Join-Path $local $short
+    # Two recordings on the same day with the same title would collide: keep the long name for the second one.
+    if ((Test-Path -LiteralPath $path -PathType Leaf) -and (Get-Item -LiteralPath $path).Length -ne $size) { return $name }
+    return $short
+}
+
 function Copy-Directory {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param([string]$remote, [string]$local)
@@ -301,7 +321,8 @@ function Copy-Directory {
             continue
         }
         $remotePath = "$remote/$name"
-        $localPath = Join-Path $local $name
+        $isDir = ([int64]$entry.mode -band 2147483648) -ne 0
+        $localPath = Join-Path $local $(if ($isDir) { $name } else { Get-LocalName $name $local ([int64]$entry.size) })
 
         if (([int64]$entry.mode -band 2147483648) -ne 0) {  # os.ModeDir
             try {
