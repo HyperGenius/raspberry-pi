@@ -78,6 +78,20 @@ variable "disk_free_percent" {
   }
 }
 
+variable "disk_free_gib_overrides" {
+  description = "マウント先ごとの空き容量（GiB）のしきい値。これを下回ったら、disk_free_percent のルールとは別に早めに通知する。既定の /mnt/data は録画の置き場所（約 20GB/日。PC が回収しないと、約 1.5 日分で埋まる前に気づく）"
+  type        = map(number)
+  default     = { "/mnt/data" = 30 }
+
+  validation {
+    condition = alltrue([
+      for mount, gib in var.disk_free_gib_overrides :
+      can(regex("^/[A-Za-z0-9_./-]*$", mount)) && gib > 0
+    ])
+    error_message = "disk_free_gib_overrides のキーは / で始まるマウント先（英数字・_ . / -）、値は 0 より大きくすること。"
+  }
+}
+
 variable "disk_free_for" {
   description = "空き容量がしきい値を下回った状態がこの時間続いたら通知する"
   type        = string

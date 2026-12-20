@@ -211,13 +211,29 @@ locals {
   ]
 }
 
+# マウント先ごとの「空き容量（GiB）」のルール。割合（disk_free_percent）は容量の大きさで意味が変わるので、
+# 録画の置き場所（/mnt/data）のように「あと何日分か」で決めたいものは、GiB で早めに通知する（割合のルールも残る）
+locals {
+  disk_free_gib_rules = [
+    for mount, gib in var.disk_free_gib_overrides : {
+      name      = "空き容量の不足（${mount}、GiB）"
+      expr      = "node_filesystem_avail_bytes{${local.selector},mountpoint=\"${mount}\"} / 1024 / 1024 / 1024"
+      evaluator = "lt"
+      threshold = gib
+      for       = var.disk_free_for
+      panel     = "disk"
+      summary   = "{{ $labels.instance }} の ${mount} の空き容量: {{ printf \"%.1f\" $values.A.Value }} GiB（しきい値: ${gib} GiB 未満。録画の回収（Copy-Recordings）が止まっていないか確認する）"
+    }
+  ]
+}
+
 resource "grafana_rule_group" "raspberry_pi" {
   name             = "Raspberry Pi"
   folder_uid       = grafana_folder.raspberry_pi.uid
   interval_seconds = 60 # roles/alloy の alloy_scrape_interval に合わせる
 
   dynamic "rule" {
-    for_each = local.rules
+    for_each = concat(local.rules, local.disk_free_gib_rules)
 
     content {
       name      = rule.value.name

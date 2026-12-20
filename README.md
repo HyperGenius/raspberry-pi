@@ -890,6 +890,7 @@ roles/alloy が送るメトリクスのダッシュボードとアラートを�
 | ルール | 条件（既定） | 変数 |
 |---|---|---|
 | 空き容量の不足 | 空き容量（`avail / size`）が 10% 未満の状態が 5 分続く（マウント先ごと） | `disk_free_percent` / `disk_free_for` |
+| 空き容量の不足（マウント先、GiB） | `disk_free_gib_overrides` のマウント先（既定 `/mnt/data`）の空きが 30 GiB 未満の状態が 5 分続く。録画は約 20GB/日で、PC が回収しないと約 1.5 日で埋まるので、割合（10%）より早く通知する。割合のルールも残る | `disk_free_gib_overrides` / `disk_free_for` |
 | CPU の高温 | CPU の温度が 75℃ を超えた状態が 5 分続く | `cpu_temp_celsius` / `cpu_temp_for` |
 | メモリの不足 | 使えるメモリ（`MemAvailable / MemTotal`）が 10% 未満の状態が 5 分続く | `memory_available_percent` / `memory_available_for` |
 | メトリクスが届かない | `instances` のホストのメトリクスが 10 分届かない（Pi の停止・ネットワーク断・Alloy の停止） | `instances` / `no_metrics_for` |
@@ -917,6 +918,7 @@ roles/alloy が送るメトリクスのダッシュボードとアラートを�
 | `instances` | `["rpi-01"]` | 停止を検知するホスト（roles/alloy を適用したホスト） |
 | `copy_recordings_job` | `copy-recordings` | Copy-Recordings のメトリクスの `job` ラベル（`windows/alloy/config.alloy.tmpl`） |
 | `repeat_interval` | `4h` | 同じアラートを繰り返し通知する間隔 |
+| `disk_free_gib_overrides` | `{ "/mnt/data" = 30 }` | 空き容量（GiB）で早めに通知するマウント先とそのしきい値（割合のルールとは別に増える。マウント先ごとに 1 ルール） |
 | `mount_points` | `{ "rpi-01" = ["/", "/var/lib/docker", "/mnt/data", "/mnt/share"] }` | マウントされているべきマウント先（ホストごと。roles/alloy の `alloy_filesystem_mount_points` にそろえる） |
 
 - Pi が止まるとほかのルールはデータがなくなるが、通知は「メトリクスが届かない」だけにする（ほかのルールの `no_data_state` は `OK`）。クエリの失敗は `Error`（DatasourceError）として通知する
