@@ -62,3 +62,6 @@ sftpgo_users:
     virtual_folders:
       /data: data
       /share: share
+
+# plex-cleanup（視聴済みの削除）。dry-run の結果（14 件）を確認したので、実際に削除する
+plex_cleanup_dry_run: false
