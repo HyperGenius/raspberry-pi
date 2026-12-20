@@ -285,7 +285,7 @@ journalctl -b -o short-monotonic -u systemd-timesyncd -u systemd-time-wait-sync 
 
 ## ファイル共有（roles/sftpgo）
 
-[SFTPGo](https://github.com/drakkan/sftpgo) を Docker で動かし、USB のディレクトリ（既定 `/mnt/data/encoded`。`sftpgo_folders` で追加できる）を LAN に公開する。ブラウザ（Web クライアント）に加えて、REST API と WebDAV で一覧・取得・アップロードができる。`sftpgo` グループのホスト（`hosts.yml`）だけに適用する。
+[SFTPGo](https://github.com/drakkan/sftpgo) を Docker で動かし、USB のディレクトリ（既定 `/mnt/data/encoded`。rpi-01 は `/mnt/share/encoded`。`sftpgo_folders` で追加できる）を LAN に公開する。ブラウザ（Web クライアント）に加えて、REST API と WebDAV で一覧・取得・アップロードができる。`sftpgo` グループのホスト（`hosts.yml`）だけに適用する。
 
 | 構成 | 内容 |
 |---|---|
@@ -311,10 +311,11 @@ journalctl -b -o short-monotonic -u systemd-timesyncd -u systemd-time-wait-sync 
 ユーザーは `host_vars/<host>.yml` に書き、パスワードのハッシュは vault に置く。
 
 ```yaml
+sftpgo_share_dir: /mnt/share/encoded
 sftpgo_allowed_networks: [192.168.10.0/24]
 sftpgo_folders:
   recorded: /mnt/data/recorded
-  data: /mnt/data/encoded
+  data: /mnt/share/encoded
   share: /mnt/share
 sftpgo_users:
   - name: encoder
@@ -334,6 +335,7 @@ sftpgo_users:
       /: [list]
       /data: [list, download]
       /share: ["*"]       # virtual_folders の仮想パスの権限は必ず書く
+      /share/encoded: [list, download]  # Plex のライブラリの実体。誤って消さないよう読み取りのみにする
     virtual_folders:      # 仮想パス: sftpgo_folders の名前
       /data: data
       /share: share
@@ -380,12 +382,35 @@ curl -H "Authorization: Bearer $T" --data-binary @xxx.mp4 "$B/api/v2/user/files/
 
 - **録画中のファイルは取得・削除しない。** SFTPGo からは EPGStation が書き込み中かどうかを区別できない（取得すると途中までのファイルになり、削除すると録画が失われる）。PC 側で EPGStation の API（`GET http://192.168.10.55:8888/api/recording`）を見て、録画中のファイルを除外する
 - SFTPGo で削除した録画は、EPGStation の録画一覧にファイルのない録画として残る（許容している）
-- `/encoded` には上書き・削除の権限がない（どのユーザーにもない）。誤ってアップロードしたファイルは Pi 上で消す
+- `/encoded` には上書き・削除の権限がない（どのユーザーにもない。`genius` の `/share/encoded` も読み取りのみ）。誤ってアップロードしたファイルは Pi 上で消す
 
 - API の仕様: `http://192.168.10.55:8080/openapi/`（Swagger UI）
 - ブラウザ: `http://192.168.10.55:8080/`（Web クライアント）
 - WebDAV: `http://192.168.10.55:10080/`（Finder の「サーバへ接続」など）
-- `encoder` ユーザーでは、`/` に `recorded`（`/mnt/data/recorded`）と `encoded`（`/mnt/data/encoded`）が表示される。`genius` ユーザーでは、`/` に `data`（`/mnt/data/encoded`）と `share`（`/mnt/share`）が表示される。Windows のエクスプローラーは HTTP の WebDAV で Basic 認証を使わない（既定の設定）ため、WinSCP（プロトコルに WebDAV を選ぶ）や rclone、ブラウザの Web クライアントを使う
+- `encoder` ユーザーでは、`/` に `recorded`（`/mnt/data/recorded`）と `encoded`（`/mnt/share/encoded`）が表示される。`genius` ユーザーでは、`/` に `data`（`/mnt/share/encoded`）と `share`（`/mnt/share`。`/share/encoded` は読み取りのみ）が表示される。Windows のエクスプローラーは HTTP の WebDAV で Basic 認証を使わない（既定の設定）ため、WinSCP（プロトコルに WebDAV を選ぶ）や rclone、ブラウザの Web クライアントを使う
+
+### エンコード済みライブラリの置き場所（`/mnt/share/encoded`）
+
+エンコード済みのファイル（Plex のライブラリ、SFTPGo の `/encoded`）は `/mnt/share`（sdb1）の `/mnt/share/encoded` に置く。`/mnt/data`（sda1）は録画（約 20GB/日）の一時置き場に専念させる（エンコード済みは約 2GB/日）。将来外付けストレージを足すときは、`sftpgo_share_dir`・`sftpgo_folders.data`・`plex_media_dirs` の `source` のパスを差し替える。Plex のコンテナ内のパス（`/data/encoded`）は変えないので、ライブラリ設定と視聴履歴はそのまま。
+
+既存のファイルを `/mnt/data/encoded` から移す手順（rpi-01 上。`genius` で実行）:
+
+```sh
+# 1. 移動先を作る（genius の UID 1000 が書ける所有者）
+sudo install -d -o genius -g genius /mnt/share/encoded
+
+# 2. Plex のスキャンが走らないよう、先に中身を移す（同じ名前・同じ階層。同じ階層を保つため、ディレクトリごと mv する）
+sudo systemctl stop plex sftpgo
+mv /mnt/data/encoded/* /mnt/share/encoded/      # 隠しファイルがあれば同様に移す
+ls -A /mnt/data/encoded                         # 空になったことを確認する
+
+# 3. 反映する（コンテナの bind mount が /mnt/share/encoded になり、起動する）
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags sftpgo,plex --vault-password-file ~/.vault_pass
+```
+
+- `/mnt/data` と `/mnt/share` は別のファイルシステムなので、`mv` はコピーと削除になる（時間がかかる）。移し終えてから `/mnt/data/encoded`（空）を消してよい
+- 移行後の確認: SFTPGo の `encoder` で `/encoded` にアップロードでき、実体が `/mnt/share/encoded` にあること。`genius` で `/share/encoded` を削除・上書きできないこと。Plex のライブラリが変わらず見え、視聴履歴が残っていること
+- 運用規約: `/mnt/share/encoded` はライブラリの実体なので、人が直接消さない（`genius` の `/share/encoded` は読み取りのみ。変更は `encoder` のアップロードか Pi 上で行う）
 
 ### 録画データを PC へコピーする（scripts/Copy-Recordings.ps1）
 
@@ -642,7 +667,7 @@ curl -X PUT "http://192.168.10.55:40772/api/config/channels/scan?type=GR&setDisa
 
 運用規約:
 
-- **EPGStation の「クリーンアップ」（`POST /api/recorded/cleanup`）は、録画ディレクトリにある DB に登録されていないファイルをすべて削除する。** `epgstation_recorded_dir` に EPGStation の外で作ったファイル（導入前からある録画など）がある場合は実行しない。`epgstation_encoded_dir` は専用のディレクトリにし、他の用途のファイルがある場所（SFTPGo で公開している `/mnt/data/encoded` など）は指定しない（role でも `sftpgo_share_dir` は指定できないようにしている）
+- **EPGStation の「クリーンアップ」（`POST /api/recorded/cleanup`）は、録画ディレクトリにある DB に登録されていないファイルをすべて削除する。** `epgstation_recorded_dir` に EPGStation の外で作ったファイル（導入前からある録画など）がある場合は実行しない。`epgstation_encoded_dir` は専用のディレクトリにし、他の用途のファイルがある場所（SFTPGo で公開している `sftpgo_share_dir` など）は指定しない（role でも `sftpgo_share_dir` は指定できないようにしている）
 - EPGStation には認証がないので、LAN の外に公開しない
 - チューナーは 1 つなので、同時に録画・視聴できるのは 1 番組だけ。予約が重なった場合は EPGStation の競合表示で確認する。BS/CS を録画する場合は、対応するチューナーを追加して `epgstation_tuners` に書く
 - 録画データの容量を監視する（`/mnt/data` の空き容量）
@@ -651,7 +676,7 @@ curl -X PUT "http://192.168.10.55:40772/api/config/channels/scan?type=GR&setDisa
 
 ## メディアサーバー（roles/plex）
 
-[Plex Media Server](https://www.plex.tv/) の公式イメージ（[plexinc/pms-docker](https://github.com/plexinc/pms-docker)）を Docker で動かし、USB のディレクトリ（既定 `/mnt/data/encoded`）をライブラリとして LAN に配信する。`plex` グループのホスト（`hosts.yml`）だけに適用する。**LAN の中だけで使う**（リモートアクセス・Relay は無効にする）。
+[Plex Media Server](https://www.plex.tv/) の公式イメージ（[plexinc/pms-docker](https://github.com/plexinc/pms-docker)）を Docker で動かし、USB のディレクトリ（既定 `/mnt/data/encoded`。rpi-01 は `/mnt/share/encoded`）をライブラリとして LAN に配信する。`plex` グループのホスト（`hosts.yml`）だけに適用する。**LAN の中だけで使う**（リモートアクセス・Relay は無効にする）。
 
 | 構成 | 内容 |
 |---|---|
@@ -665,7 +690,7 @@ curl -X PUT "http://192.168.10.55:40772/api/config/channels/scan?type=GR&setDisa
 |---|---|---|
 | `plex_image` | `plexinc/pms-docker:1.43.4.10903-e5521bd8c` | イメージ（バージョンを固定する） |
 | `plex_data_dir` | `/mnt/data/plex` | Plex のデータ（USB の ext4 上） |
-| `plex_media_dirs` | `[{name: encoded, source: /mnt/data/encoded}]` | ライブラリにするディレクトリ（USB の ext4 上） |
+| `plex_media_dirs` | `[{name: encoded, source: /mnt/data/encoded}]` | ライブラリにするディレクトリ（USB の ext4 上）。rpi-01 は `source: /mnt/share/encoded`（コンテナ内のパス `/data/encoded` は変わらない） |
 | `plex_uid` / `plex_gid` | `1000` / `1000` | Plex の UID / GID（`plex_data_dir` の所有者） |
 | `plex_cpu_shares` | `512` | CPU の配分の重み（Docker の既定は `1024`）。cgroup v2 の `cpu.weight` では 59（既定は 100） |
 | `plex_preferences` | 下記 | サーバーの設定（Plex の API で設定する） |

@@ -19,12 +19,14 @@ usb_storage_devices:
     fstype: ext4
     path: /mnt/share
 
-# SFTPGo（roles/sftpgo）。/mnt/data/recorded・/mnt/data/encoded・/mnt/share を LAN に公開する。パスワードのハッシュは vault に置く
+# エンコード済みのライブラリ（Plex・SFTPGo の /encoded）は /mnt/share に置く。/mnt/data は録画の一時置き場にする
+# SFTPGo（roles/sftpgo）。/mnt/data/recorded・/mnt/share/encoded・/mnt/share を LAN に公開する。パスワードのハッシュは vault に置く
+sftpgo_share_dir: /mnt/share/encoded
 sftpgo_allowed_networks:
   - 192.168.10.0/24
 sftpgo_folders:
   recorded: /mnt/data/recorded
-  data: /mnt/data/encoded
+  data: /mnt/share/encoded
   share: /mnt/share
 sftpgo_users:
   # エンコード用 PC。録画データ（/recorded）を取得して削除し（移動）、エンコードしたファイルを /encoded に追加する。
@@ -39,7 +41,8 @@ sftpgo_users:
     virtual_folders:
       /recorded: recorded
       /encoded: data
-  # 人が使う。/ には data（/mnt/data/encoded。読み取りのみ）と share（/mnt/share。全権限）だけを表示する
+  # 人が使う。/ には data（/mnt/share/encoded。読み取りのみ）と share（/mnt/share。全権限）だけを表示する。
+  # share の中の encoded は Plex のライブラリの実体なので、/share/encoded は読み取りのみにする（誤って消さないため）
   - name: genius
     password_hash: "{{ vault_sftpgo_genius_password_hash }}"
     root: empty
@@ -47,6 +50,12 @@ sftpgo_users:
       /: [list]
       /data: [list, download]
       /share: ["*"]
+      /share/encoded: [list, download]
     virtual_folders:
       /data: data
       /share: share
+
+# Plex（roles/plex）。ライブラリはコンテナ内のパス /data/encoded のまま（ライブラリ設定・視聴履歴を変えない）
+plex_media_dirs:
+  - name: encoded
+    source: /mnt/share/encoded
