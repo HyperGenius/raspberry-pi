@@ -575,6 +575,7 @@ Alloy の導入（初回だけ。管理者権限の PowerShell で）:
 
 - `-EncodeAfter` は、コピーの処理が終わったとき（`ok` / `failed` / `delete_stopped`）だけ実行する。録画中・設定や認証のエラーでは実行しない。結果はコピーのログに 1 行出るだけで、終了コードやメトリクスは変わらない。登録の詳細は `encode-YYYYMMDD.log`
 - `-WaitForEncode` は、`<AMATSUKAZE_DIR>\data\Queue.xml` に状態が `Queue` / `Encoding` の項目がなく、`AmatsukazeCLI.exe` も動いていない状態が 60 秒おきに 2 回続くまで待つ。待っているあいだは Windows に自動スリープしないよう要求する。`-MaxEncodeWaitHours`（既定 12）を過ぎたら、スリープせずに起きたままにする（エンコードを途中で止めない）。待ちの経過は `copy-YYYYMMDD.log` の `sleep:` の行に出る
+- `SleepAfterCopy` の `Arguments` に `'-UploadAfterEncode'` を足すと、エンコードが終わったあと（スリープの前）に、エンコード済みのファイルを Pi のライブラリへアップロードする（次の節）
 - **Amatsukaze 自身の「終了後の動作」（スリープ）は「何もしない」にする。** 有効だと、キューが空になった 45 秒後に Amatsukaze がスリープさせ、待機中の `SleepAfterCopy` が凍る（2026-11-14 に発生）。凍ったタスクは次の復帰（手動でも）で再開する。そのため、スリープの直前にもう一度、直近の復帰が **タイマーによるものか** を確かめ、手で起こした PC（電源ボタンなど）ならスリープしない（`sleep: Not sleeping: the PC was woken by something other than a timer while waiting` がログに出る）。スリープは `Sleep-Computer.ps1` に任せる
 - **Amatsukaze のサーバーはログイン中のセッションで動いている**（`AmatsukazeGUI.exe -l server`。サービスではない）。サインアウトや再起動のあとは、起動し直さないと登録に失敗する。スリープからの復帰では、ログイン状態（ロック画面）が残るので問題ない
 - 単体で毎日実行したいときは、`Add-EncodeTasks.ps1` を実行するタスクを別に登録する（`-WakeToRun` は、起こしたい場合だけ付ける）
@@ -582,6 +583,30 @@ Alloy の導入（初回だけ。管理者権限の PowerShell で）:
 - ログは `<データ>\logs\encode-YYYYMMDD.log`（30 日で削除）。終了コードは、設定の誤りか登録に失敗したファイルがあれば 1、キーに合わないファイルのスキップだけなら 0
 - Amatsukaze のサーバー（既定 `localhost:32768`）が起動していないと登録に失敗する。そのファイルは記録されず、次の実行でやり直す
 - プロファイル名は Amatsukaze 側の名前と完全に一致させる（大文字小文字も）
+
+#### エンコード済みを Pi のライブラリへアップロードする（scripts/Upload-Encoded.ps1）
+
+`ENCODE_OUTPUT_DIR` の `*.mp4` / `*.mkv`（`UPLOAD_EXTENSIONS`）を、SFTPGo の REST API で Pi の `/encoded`（`SFTPGO_UPLOAD_DIR`。ライブラリの置き場所は「ライブラリの置き場所」を参照）にアップロードする。ディレクトリ構成は保つ。Pi のライブラリは Plex が配信し、視聴済みは Pi が削除する（`roles/plex_cleanup`）ので、**PC のマスターは残る**。
+
+| 環境変数 | 必須 | 内容 |
+|---|---|---|
+| `SFTPGO_BASE_URL` / `SFTPGO_USER` / `SFTPGO_PASSWORD` | ○ | `Copy-Recordings.ps1` と同じ。ユーザーは `/encoded` に `upload` と `create_dirs` が必要（`encoder`） |
+| `ENCODE_OUTPUT_DIR` | ○ | `Add-EncodeTasks.ps1` と同じ（エンコード済みの保存先） |
+| `SFTPGO_UPLOAD_DIR` | | アップロード先（既定 `/encoded`） |
+| `UPLOAD_EXTENSIONS` | | 対象の拡張子（カンマ区切り、既定 `.mp4,.mkv`） |
+| `UPLOAD_ENCODED_DATA_DIR` | | ログと台帳のフォルダ（既定 `%ProgramData%\UploadEncoded`） |
+
+```powershell
+.\scripts\Upload-Encoded.ps1 -WhatIf   # アップロードするファイルを表示するだけ（何も書かない）
+.\scripts\Upload-Encoded.ps1
+```
+
+- **アップロード済みの台帳**（`<データ>\uploaded.txt`、`相対パス|サイズ`）を PC 側に持つ。台帳にあるファイルは、Pi から消えても二度とアップロードしない（Pi が視聴済みを消すので、Pi の中身では判断できない）。もう一度上げたいファイルは、その行を消す
+- アップロード後に Pi の一覧で名前とサイズを確かめてから、台帳に記録する。失敗したファイルは記録せず、次の実行でやり直す。Pi にすでに同じ名前・同じサイズのファイルがあれば、アップロードせずに記録する。同じ名前で違うサイズなら、上書きせずに失敗にする（`encoder` に上書きの権限はない）
+- 更新から `-MinAgeMinutes`（既定 10）以内のファイルは、エンコード中かもしれないので次の実行に回す。`Sleep-Computer.ps1 -UploadAfterEncode` は、キューが空になってから実行するので `0` を渡す
+- ログは `<データ>\logs\upload-YYYYMMDD.log`（30 日で削除）。終了コードは、設定・認証のエラーか失敗したファイルがあれば 1。メトリクスは出していない（失敗はログで確認する）
+- 録画のあと自動で上げるには、`tasks.psd1` の `SleepAfterCopy` の `Arguments` を `@('-WaitForEncode', '-UploadAfterEncode')` にして `.\scripts\Register-Tasks.ps1` を再実行する。流れは `CopyRecordings` → `Add-EncodeTasks.ps1` → `SleepAfterCopy` → エンコード完了 → アップロード → スリープ。タイマーで起こした PC だけで動く（手で起こした PC では、エンコードの待ちもアップロードもしない）。アップロードの結果は `copy-YYYYMMDD.log` の `sleep:` の行（`upload:` 付き）に 1 行出る。スリープの判定には影響しない
+- 単体でも実行できる（タスクを別に登録する場合は、`ENCODE_OUTPUT_DIR` を使うので `Add-EncodeTasks.ps1` と同じ PC で実行する）
 
 ## 録画サーバー（roles/epgstation）
 

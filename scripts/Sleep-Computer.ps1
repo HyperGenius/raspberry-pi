@@ -16,6 +16,10 @@ itself slept, its task would still be "running" at the next trigger and the next
      <AMATSUKAZE_DIR>\data\Queue.xml (-AmatsukazeDir, default env AMATSUKAZE_DIR or C:\ProgramData\Amatsukaze) and no
      AmatsukazeCLI.exe process, seen on two checks 60 s apart. While waiting it asks Windows not to sleep
      (SetThreadExecutionState). After -MaxEncodeWaitHours it gives up and leaves the PC awake (the encode is not cut off).
+  1b'. With -UploadAfterEncode (only together with -WaitForEncode), once Amatsukaze is idle, runs Upload-Encoded.ps1 -MinAgeMinutes 0
+     in a separate process to send the encoded files to the Pi (the queue is empty, so nothing is still being written). Windows is
+     asked not to sleep meanwhile. The result is only logged ("upload: ..."); it does not change whether the PC goes to sleep or the
+     exit code. Upload-Encoded.ps1 writes its own log (upload-YYYYMMDD.log).
   1c. Checks the wake source again just before suspending (after the waits). If the PC slept and resumed meanwhile (for example
      Amatsukaze suspended it when its queue finished, and you woke it by hand), a wake that was not a timer cancels the sleep.
   2. Waits -DelaySeconds so that Grafana Alloy can send the final log and metrics (its scrape interval is 60 s).
@@ -37,6 +41,7 @@ param(
     [string]$WakeSourcePattern = 'Wake Alarm|Timer',
     [int]$MaxWakeAgeHours = 8,
     [switch]$WaitForEncode,
+    [switch]$UploadAfterEncode,
     [int]$MaxEncodeWaitHours = 12,
     [string]$AmatsukazeDir
 )
@@ -207,6 +212,25 @@ if ($WaitForEncode) {
             [SleepHelper]::KeepAwake($false)
         }
         Write-Log 'Amatsukaze is idle'
+
+        # Send the encoded files to the Pi. A child process: Upload-Encoded.ps1 ends with exit, which would end this one.
+        if ($UploadAfterEncode -and $PSCmdlet.ShouldProcess('Upload-Encoded.ps1', 'Upload the encoded files to the Pi')) {
+            [SleepHelper]::KeepAwake($true)
+            try {
+                $psExe = (Get-Process -Id $PID).Path
+                $p = Start-Process -FilePath $psExe -Wait -PassThru -WindowStyle Hidden -ArgumentList @(
+                    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f (Join-Path $PSScriptRoot 'Upload-Encoded.ps1')), '-MinAgeMinutes', '0')
+                if ($p.ExitCode -eq 0) {
+                    Write-Log 'upload: Upload-Encoded.ps1 finished'  # its own log is upload-YYYYMMDD.log
+                } else {
+                    Write-Log "upload: Upload-Encoded.ps1 exited with $($p.ExitCode) (see upload-YYYYMMDD.log)" WARN
+                }
+            } catch {
+                Write-Log "upload: could not run Upload-Encoded.ps1: $($_.Exception.Message)" WARN
+            } finally {
+                [SleepHelper]::KeepAwake($false)
+            }
+        }
     }
 }
 
