@@ -405,7 +405,7 @@ mv /mnt/data/encoded/* /mnt/share/encoded/      # 隠しファイルがあれば
 ls -A /mnt/data/encoded                         # 空になったことを確認する
 
 # 3. 反映する（コンテナの bind mount が /mnt/share/encoded になり、起動する）
-ansible-playbook playbooks/site.yml --limit rpi-01 --tags sftpgo,plex --ask-vault-pass
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags sftpgo,plex --vault-password-file ~/.vault_pass
 ```
 
 - `/mnt/data` と `/mnt/share` は別のファイルシステムなので、`mv` はコピーと削除になる（時間がかかる）。移し終えてから `/mnt/data/encoded`（空）を消してよい
