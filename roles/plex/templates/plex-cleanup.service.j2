@@ -1,0 +1,26 @@
+# {{ ansible_managed }}
+# Plex で視聴済みになってから {{ plex_cleanup_grace_days }} 日経ったファイルを、ライブラリから削除する（plex-cleanup.timer が起動する）。
+# {{ 'dry-run: 何も消さず、消すものをログに出すだけ' if plex_cleanup_dry_run | bool else '削除を行う（plex_cleanup_dry_run: false）' }}
+[Unit]
+Description=Delete watched files from the Plex library
+Wants=plex.service
+After=plex.service
+RequiresMountsFor={{ plex_media_dirs | map(attribute='source') | join(' ') }}
+
+[Service]
+Type=oneshot
+ExecStart={{ plex_cleanup_script }} --plex-url {{ plex_api_url }} --preferences-file "{{ plex_preferences_file }}" --grace-days {{ plex_cleanup_grace_days }} --max-deletes {{ plex_cleanup_max_deletes }} --metrics-file {{ plex_cleanup_metrics_file }}{% for dir in plex_media_dirs %} --map /data/{{ dir.name }}={{ dir.source }}{% endfor %}{{ ' --dry-run' if plex_cleanup_dry_run | bool else '' }}
+
+# メトリクスのディレクトリ（tmpfs）。compose-metrics.service（roles/alloy）と同じものを、消さずに共有する
+RuntimeDirectory={{ plex_cleanup_metrics_file | dirname | basename }}
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+# 書き込めるのはライブラリとメトリクスだけ
+ProtectSystem=strict
+ReadWritePaths={{ plex_media_dirs | map(attribute='source') | join(' ') }}
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+# 録画・エンコード・視聴を邪魔しない
+Nice=10
+IOSchedulingClass=idle

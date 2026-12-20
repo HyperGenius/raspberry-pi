@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# plex-cleanup.service を毎日実行する（OnCalendar の timer は、systemd が time-sync.target の後にする）
+[Unit]
+Description=Delete watched files from the Plex library (timer)
+
+[Timer]
+OnCalendar={{ plex_cleanup_schedule }}
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
