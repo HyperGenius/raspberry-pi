@@ -41,8 +41,9 @@
             Name   = 'SleepAfterCopy'
             Script = 'Sleep-Computer.ps1'
 
-            # No trigger: Copy-Recordings.ps1 -SleepAfter starts it. -WaitForEncode holds the sleep back until Amatsukaze is idle.
-            Arguments = @('-WaitForEncode')
+            # No trigger: Copy-Recordings.ps1 -SleepAfter starts it. -WaitForEncode holds the sleep back until Amatsukaze is idle;
+            # -UploadAfterEncode then sends the encoded files to the Pi (scripts\Upload-Encoded.ps1) before the PC sleeps.
+            Arguments = @('-WaitForEncode', '-UploadAfterEncode')
             Triggers  = @()
 
             Settings = @{

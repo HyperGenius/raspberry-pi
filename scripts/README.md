@@ -6,6 +6,7 @@
 |---|---|
 | `Copy-Recordings.ps1` | SFTPGo（REST API）から録画を PC へコピー（`-DeleteAfterCopy` で移動）。ログとメトリクスを書く |
 | `Add-EncodeTasks.ps1` | 録画フォルダの `*.m2ts` を、ファイル名のキーで選んだプロファイルで Amatsukaze のキューに登録（対応表は `../windows/amatsukaze/encode-profiles.csv`）。ログは `<データ>\logs\encode-*.log`、登録済みは `submitted.txt` |
+| `Upload-Encoded.ps1` | `ENCODE_OUTPUT_DIR` のエンコード済みを SFTPGo の `/encoded` にアップロード（Pi のライブラリ）。アップロード済みの台帳 `<データ>\uploaded.txt` を PC 側に持つ。ログは `<データ>\logs\upload-*.log`（データは `UPLOAD_ENCODED_DATA_DIR`、既定 `%ProgramData%\UploadEncoded`） |
 | `Register-Tasks.ps1` | `../windows/tasks/tasks.psd1`（`.example` をコピーして作る。Git 管理外）の定義どおりに `\MyTasks\CopyRecordings` と `\MyTasks\SleepAfterCopy` を登録する（管理者権限）。冪等。`-WhatIf` で差分だけ表示 |
 | `Install-Alloy.ps1` | Grafana Alloy の導入と設定の配置（管理者権限） |
 | `Sleep-Computer.ps1` | タスクに起こされた PC をスリープに戻す（`\MyTasks\SleepAfterCopy` タスクから起動） |
@@ -20,7 +21,8 @@
        ├─ <データ>\metrics\copy_recordings.prom  ──┼─ Alloy (サービス) ─→ Grafana Cloud (Loki / Prometheus)
        ├─ (-EncodeAfter) 子プロセスで Add-EncodeTasks.ps1 → AmatsukazeAddTask.exe（ログは encode-YYYYMMDD.log）
        └─ (-SleepAfter) Start-ScheduledTask \MyTasks\SleepAfterCopy
-              └─ Sleep-Computer.ps1 [-WaitForEncode]: 復帰元の確認 → (Amatsukaze のキューが空になるまで待つ) → 120 秒待つ → スリープ
+              └─ Sleep-Computer.ps1 [-WaitForEncode] [-UploadAfterEncode]: 復帰元の確認 → (Amatsukaze のキューが空になるまで待つ)
+                   → (子プロセスで Upload-Encoded.ps1 -MinAgeMinutes 0。ログは upload-YYYYMMDD.log) → 120 秒待つ → スリープ
 ```
 
 `<データ>` は `COPY_RECORDINGS_DATA_DIR`（既定 `%ProgramData%\CopyRecordings`）。ダッシュボード・アラートは `terraform/grafana-cloud`。
@@ -74,6 +76,14 @@
 - タスクの `Principal` は SYSTEM・最上位の権限で固定（今のタスクはすべてそうなので設定にしていない）
 - 設定にないタスク（例: `\MyTasks\` の別のタスク）は触らない。削除もしない
 - 検証した範囲（管理者権限なしで）: ①5.1 と 7 の `-WhatIf` ②設定の誤り（未知のキー、時刻の形式、スクリプトがない、`RestartCount` だけ、など）が分かるメッセージで止まる ③**現在のユーザーで使い捨てのタスクを登録して読み戻し**、2 回登録しても差分が 0 で、引数を変えると差分が出る（SYSTEM は管理者権限が要るので、プリンシパルだけ差し替えた）。実機でしか確かめられないもの: SYSTEM での登録そのもの、`WakeToRun`、復帰イベントでの実際の起動
+
+## Upload-Encoded.ps1
+
+- **台帳（`uploaded.txt`）が正。Pi の一覧では「上げるべきか」を決めない。** Pi は視聴済みのファイルを消す（`roles/plex_cleanup`）ので、「Pi にないから上げる」と書くと、消されたファイルを毎日上げ直す。Pi の一覧は、アップロード後の検証と、すでにあるファイルの検出にだけ使う
+- 台帳へ記録するのは、アップロード後に Pi の一覧で同じ名前・同じサイズを確かめたあと。途中で落ちても、記録のないファイルは次の実行でやり直す（SFTPGo はアトミックにアップロードする。同じ名前があると失敗するので、上書きの失敗は「別のサイズ」として報告する）
+- `-MinAgeMinutes` は、エンコード中のファイルを上げないための保険。`Sleep-Computer.ps1` は、キューが空になったあとに `0` で呼ぶ（最後のファイルの更新が直前でも上げるため）
+- `Sleep-Computer.ps1 -UploadAfterEncode` は子プロセスで実行する（`Add-EncodeTasks.ps1` と同じ理由: スクリプトが `exit` で終わる）。失敗してもスリープの判定は変えない。実行中は `KeepAwake` で Windows の自動スリープを止める
+- メトリクスは出していない。アップロードの失敗を Grafana で通知したくなったら、`Copy-Recordings.ps1` の `Write-Metrics` と同じ形で `.prom` を書き、Alloy の設定とアラート（Terraform）を同じ PR で足す
 
 ## 検証の方法（手元でできること）
 
