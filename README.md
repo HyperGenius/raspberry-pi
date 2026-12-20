@@ -669,6 +669,11 @@ curl -X PUT "http://192.168.10.55:40772/api/config/channels/scan?type=GR&setDisa
 | `plex_uid` / `plex_gid` | `1000` / `1000` | Plex の UID / GID（`plex_data_dir` の所有者） |
 | `plex_cpu_shares` | `512` | CPU の配分の重み（Docker の既定は `1024`）。cgroup v2 の `cpu.weight` では 59（既定は 100） |
 | `plex_preferences` | 下記 | サーバーの設定（Plex の API で設定する） |
+| `plex_cleanup_enabled` | `true` | 視聴済みの削除（下記）を入れる。`false` なら timer とスクリプトを削除する |
+| `plex_cleanup_dry_run` | `true` | `true` の間は何も消さず、消すものをログに出すだけ。**結果を確かめてから `false` にする** |
+| `plex_cleanup_grace_days` | `7` | 視聴済みになってから消すまでの日数 |
+| `plex_cleanup_max_deletes` | `30` | 1 回に消す件数の上限（残りは次の実行で消す） |
+| `plex_cleanup_schedule` | `*-*-* 04:30:00` | 実行する時刻（systemd の `OnCalendar`。10 分以内のランダムな遅れがある） |
 
 `plex_preferences` の既定（画面で変えても次の実行で戻る。ここにない設定は画面で変えてよい）:
 
@@ -706,6 +711,27 @@ ssh -o HostKeyAlias=rpi-01 -i ~/.ssh/id_ed25519_rp4 -L 32400:127.0.0.1:32400 gen
 3. 登録したら、もう一度 Ansible を実行する（`[要確認]` が出ないこと、設定が戻っていないことを確認する）
 
 以降は LAN 内のクライアント（Plex のアプリ、ブラウザの `http://192.168.10.55:32400/web`）から、同じアカウントでサインインして使う。
+
+#### 視聴済みのファイルを自動で削除する（plex-cleanup）
+
+エンコード済みのライブラリ（Pi）を増やし続けないため、Plex で視聴済みのファイルを一定期間後に削除する。PC にマスターが残る（`Upload-Encoded.ps1` の台帳があるので、消したファイルを PC が上げ直すこともない）。Plex のライブラリは読み取り専用でマウントし、Plex の「メディアの削除を許可」は使わないので、削除は Plex の外の `plex-cleanup`（`roles/plex/files/plex-cleanup`、systemd の `plex-cleanup.timer`）が行う。
+
+| 構成 | 内容 |
+|---|---|
+| `/usr/local/libexec/plex-cleanup` | Plex の API でライブラリの項目を読み、視聴済みのファイルをホスト側で削除する（Python 標準ライブラリのみ） |
+| `/etc/systemd/system/plex-cleanup.{service,timer}` | 毎日（`plex_cleanup_schedule`）実行する。root で動くが、書き込めるのはライブラリ（`ReadWritePaths`）とメトリクスだけ。CPU・I/O は低い優先度 |
+| `/run/compose-metrics/plex_cleanup.prom` | 実行結果のメトリクス（Alloy の textfile コレクタが読む。tmpfs） |
+
+- 対象は、`viewCount` が 1 以上で、最後に見た時刻（`lastViewedAt`）から `plex_cleanup_grace_days` 日経った項目のファイル。**未視聴のファイルは消さない**（溜まったときは `/mnt/share` の空き容量のアラートで気づく）。アカウントは 1 つの前提で、Plex のオーナーの視聴で判定する（別のアカウントで見た分は反映されない）
+- 安全装置: ファイルのパスをライブラリのディレクトリ（`plex_media_dirs` の `source`）に直し、その中の通常のファイルだけを消す（`realpath` で確かめる。シンボリックリンクと `..` を含むパスは拒否）。1 回の上限 `plex_cleanup_max_deletes`。Plex の API を読めない・エラーのときは何も消さずに失敗する。消したファイルの名前・サイズ・視聴日はログに残る。消した後、空になったディレクトリも消す（ライブラリのディレクトリは残す）。消したあと Plex にライブラリのスキャンを依頼する
+- Ansible は、反映のたびに `--dry-run` で実行し（何も消さない）、Plex の API を読めること・消す予定のものを表示する。API の応答が正しくなければ失敗する
+- **導入の手順**（`plex_cleanup_dry_run` は `true` が既定）
+  1. `ansible-playbook playbooks/site.yml --limit rpi-01 --tags plex`（Plex の登録・ライブラリの作成が済んでいること）
+  2. `sudo systemctl start plex-cleanup` → `journalctl -u plex-cleanup -n 50` で、`[dry-run] 削除する:` に出ているファイルが想定どおり（視聴済みで、猶予期間を過ぎたもの）かを確かめる
+  3. `host_vars` に `plex_cleanup_dry_run: false` を書いて、もう一度 `--tags plex` を実行する
+- 最初の実行で消す件数が `plex_cleanup_max_deletes` を超えるときは、数日に分けて消える。急ぐなら、一時的に上限を上げて `sudo systemctl start plex-cleanup` を実行する
+- 一時的に止めるときは `sudo systemctl stop plex-cleanup.timer`（Ansible を実行すると有効に戻る）。やめるときは `plex_cleanup_enabled: false`。見返したいファイルは、Plex で「未視聴にする」か、PC から上げ直す（台帳の行を消す）
+- メトリクス（`plex_cleanup_*`）は Terraform のアラート「Plex の視聴済み削除が実行されていない」「Plex の視聴済み削除の失敗」が使う（下記）。名前を変えるときは Terraform と同じ PR で直す
 
 運用規約:
 
@@ -754,6 +780,7 @@ ssh -o HostKeyAlias=rpi-01 -i ~/.ssh/id_ed25519_rp4 -L 32400:127.0.0.1:32400 gen
 - USB のマウントは待たない（USB が外れても、SD カードの容量・温度などは送り続ける）
 - サービス（unit）の状態は `systemd` コレクタで送る。`unit_include` で `alloy_compose_units` だけに絞る（全 unit を送ると系列が増えるため、`alloy_collectors` には `systemd`・`textfile` を入れない）
 - unit は `Type=oneshot` + `RemainAfterExit=yes` なので、起動後にコンテナが落ちても active のまま。そのため、コンテナの状態は `compose-metrics` で別に送る。各 unit の `WorkingDirectory` で `docker compose config` を実行して動いているべきコンテナを決め、`docker container inspect` の状態と合わせて書き出す。compose down で削除されたコンテナや、Docker が止まっているときも 0（動いていない）になる。失敗したときはファイルを更新しない（Grafana の「コンテナの状態を取得できない」で通知される）
+- textfile コレクタは `/run/compose-metrics`（`alloy_compose_metrics_dir`）の `*.prom` を全部読む。`roles/plex` の `plex-cleanup` もここに `plex_cleanup.prom` を書く（1 日 1 回）。「コンテナの状態を取得できない」は `node_textfile_mtime_seconds` の最新を見るので、`plex_cleanup.prom` の更新の直後（数分）は、`compose.prom` が止まっていても検知が遅れる
 - `compose-metrics` は 1 回あたり CPU を約 1 秒使う（大半は `docker compose config`）。rpi-01 では送る系列が約 40 増えた（unit 15・コンテナ 15・ほか）
 - exporter はマウント先を除外の正規表現でしか絞れないため、`prometheus.relabel` で `alloy_filesystem_mount_points` 以外の `node_filesystem_*` を捨てる（`/run`・`/tmp`・`/boot/firmware` などは送らない）
 - 匿名の利用統計の送信（`--disable-reporting`）は無効にしている
@@ -790,7 +817,7 @@ ansible-playbook playbooks/site.yml --limit rpi-01 --tags alloy --ask-vault-pass
 
 ## ダッシュボード・アラート（terraform/grafana-cloud）
 
-roles/alloy が送るメトリクスのダッシュボードとアラートを、Grafana Cloud に [Terraform の Grafana プロバイダ](https://registry.terraform.io/providers/grafana/grafana/latest/docs)で作る。容量不足・高温・メモリ不足・低電圧・Pi の停止・USB ストレージの未マウント・サービスとコンテナの停止、Windows の Copy-Recordings の未実行・失敗を Slack に通知する。Ansible の `grafana.grafana` コレクションにはアラートルールのモジュールがないため、Terraform を使う（`terraform plan` で差分を確認でき、コードから消したリソースは Grafana Cloud からも消える）。
+roles/alloy が送るメトリクスのダッシュボードとアラートを、Grafana Cloud に [Terraform の Grafana プロバイダ](https://registry.terraform.io/providers/grafana/grafana/latest/docs)で作る。容量不足・高温・メモリ不足・低電圧・Pi の停止・USB ストレージの未マウント・サービスとコンテナの停止、Plex の視聴済み削除の未実行・失敗、Windows の Copy-Recordings の未実行・失敗を Slack に通知する。Ansible の `grafana.grafana` コレクションにはアラートルールのモジュールがないため、Terraform を使う（`terraform plan` で差分を確認でき、コードから消したリソースは Grafana Cloud からも消える）。
 
 | リソース | 内容 |
 |---|---|
@@ -826,6 +853,8 @@ roles/alloy が送るメトリクスのダッシュボードとアラートを�
 | コンテナの異常 | コンテナのヘルスチェックが unhealthy の状態が 5 分続く | `container_unhealthy_for` |
 | コンテナの再起動の繰り返し | コンテナが 15 分に 2 回を超えて再起動した | `container_restarts` / `container_restarts_window` |
 | コンテナの状態を取得できない | `compose-metrics` のファイルが 5 分更新されない、または読み込めない | `container_metrics_stale_for` |
+| Plex の視聴済み削除が実行されていない | 最後の実行（`plex_cleanup_last_run_timestamp_seconds`）から 30 時間経った（timer の停止・Pi の停止。一度も実行されていなければ検知できない） | `plex_cleanup_no_run_for` |
+| Plex の視聴済み削除の失敗 | 最後の実行が失敗（`plex_cleanup_last_success` が 0。Plex の API を読めない・削除できない）の状態が 5 分続く。次の実行で成功すると解決する | `plex_cleanup_failed_for` |
 | Copy-Recordings が実行されていない | 最後の実行から 26 時間経った（タスクスケジューラ・PC・Alloy の停止） | `copy_recordings_no_run_for` |
 | Copy-Recordings の成功が続いていない | 実行はされているが、最後の成功から 48 時間経った（成功したことがない場合を含む） | `copy_recordings_no_success_for` |
 | Copy-Recordings の失敗 | `reason` が `config` / `epgstation` / `auth` / `failed` / `delete_stopped` の状態が 30 分続く（`recording` は異常ではない） | `copy_recordings_failed_for` |

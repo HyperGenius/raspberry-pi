@@ -328,3 +328,8 @@
           [要確認] Plex のサーバーがまだアカウントに登録されていない。
           ssh -L 32400:127.0.0.1:32400 で接続し、ブラウザで http://127.0.0.1:32400/web を開いて登録すること（README）
       when: not plex_identity.json.MediaContainer.claimed | default(false) | bool
+
+# ---- 視聴済みのファイルの削除（plex-cleanup）----
+- name: Delete the watched files with plex-cleanup
+  ansible.builtin.import_tasks: cleanup.yml
+  tags: [plex_cleanup]

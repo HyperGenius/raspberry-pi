@@ -38,6 +38,12 @@ locals {
   copy_since_run_expr     = "time() - max by (instance) (max_over_time(copy_recordings_last_run_timestamp_seconds{${local.copy_selector}}[7d]))"
   copy_since_success_expr = "time() - max by (instance) (max_over_time(copy_recordings_last_success_timestamp_seconds{${local.copy_selector}}[7d]))"
 
+  # Plex の視聴済みの削除（roles/plex の plex-cleanup が textfile に書く plex_cleanup_*。job は Pi の alloy_job）。
+  # 最後の実行からの経過秒数。max_over_time(7d) で、Pi の再起動（textfile は tmpfs）で系列が消えた後も判定を続ける
+  # （7d は plex_cleanup_no_run_for より長くすること）
+  plex_cleanup_no_run_seconds = tonumber(regex("^[0-9]+", var.plex_cleanup_no_run_for)) * (endswith(var.plex_cleanup_no_run_for, "h") ? 3600 : 60)
+  plex_cleanup_since_run_expr = "time() - max by (instance) (max_over_time(plex_cleanup_last_run_timestamp_seconds{${local.selector}}[7d]))"
+
   rules = [
     {
       name      = "空き容量の不足"
@@ -150,6 +156,26 @@ locals {
       for       = "0s"
       panel     = "container"
       summary   = "{{ $labels.instance }} のコンテナの状態が更新されていない（journalctl -u compose-metrics.service を確認する）"
+    },
+    {
+      # plex-cleanup.timer が毎日実行する。止まっている・Pi が止まっていた場合に気づく（一度も実行されていなければ系列がなく、検知できない）
+      name      = "Plex の視聴済み削除が実行されていない"
+      expr      = local.plex_cleanup_since_run_expr
+      evaluator = "gt"
+      threshold = local.plex_cleanup_no_run_seconds
+      for       = "0s"
+      panel     = "container"
+      summary   = "{{ $labels.instance }} の Plex の視聴済み削除（plex-cleanup）の最後の実行から {{ humanizeDuration $values.A.Value }} 経っている（しきい値: ${var.plex_cleanup_no_run_for}。systemctl status plex-cleanup.timer を確認する）"
+    },
+    {
+      # Plex の API を読めない、またはファイルを削除できなかった。次の実行で成功するまで続く（1 日 1 回の実行）
+      name      = "Plex の視聴済み削除の失敗"
+      expr      = "max by (instance) (1 - plex_cleanup_last_success{${local.selector}})"
+      evaluator = "gt"
+      threshold = 0
+      for       = var.plex_cleanup_failed_for
+      panel     = "container"
+      summary   = "{{ $labels.instance }} の Plex の視聴済み削除（plex-cleanup）が失敗した（journalctl -u plex-cleanup を確認する。Plex が起動していない・ライブラリを削除できない可能性）"
     },
     {
       # 実行されていない（タスクスケジューラの停止・PC の停止・Alloy の停止など）

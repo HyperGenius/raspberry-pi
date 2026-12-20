@@ -299,3 +299,26 @@ variable "copy_recordings_failed_for" {
     error_message = "copy_recordings_failed_for は数字 + s / m / h にすること（例: 30m）。"
   }
 }
+
+# ---- Plex の視聴済みの削除（roles/plex の plex-cleanup が書き出す plex_cleanup_*）----
+variable "plex_cleanup_no_run_for" {
+  description = "plex-cleanup（毎日 1 回）の最後の実行からこの時間経っても次の実行がなければ通知する"
+  type        = string
+  default     = "30h"
+
+  validation {
+    condition     = can(regex("^[0-9]+[mh]$", var.plex_cleanup_no_run_for))
+    error_message = "plex_cleanup_no_run_for は数字 + m / h にすること（例: 30h）。"
+  }
+}
+
+variable "plex_cleanup_failed_for" {
+  description = "plex-cleanup の最後の実行が失敗（Plex の API を読めない・削除できない）の状態がこの時間続いたら通知する"
+  type        = string
+  default     = "5m"
+
+  validation {
+    condition     = can(regex("^[0-9]+[smh]$", var.plex_cleanup_failed_for))
+    error_message = "plex_cleanup_failed_for は数字 + s / m / h にすること（例: 5m）。"
+  }
+}
