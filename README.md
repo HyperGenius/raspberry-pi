@@ -311,6 +311,7 @@ journalctl -b -o short-monotonic -u systemd-timesyncd -u systemd-time-wait-sync 
 ユーザーは `host_vars/<host>.yml` に書き、パスワードのハッシュは vault に置く。
 
 ```yaml
+sftpgo_share_dir: /mnt/share/encoded
 sftpgo_allowed_networks: [192.168.10.0/24]
 sftpgo_folders:
   recorded: /mnt/data/recorded
@@ -402,7 +403,7 @@ curl -H "Authorization: Bearer $T" --data-binary @xxx.mp4 "$B/api/v2/user/files/
 
 - **録画中のファイルは取得・削除しない。** SFTPGo からは EPGStation が書き込み中かどうかを区別できない（取得すると途中までのファイルになり、削除すると録画が失われる）。PC 側で EPGStation の API（`GET http://192.168.10.55:8888/api/recording`）を見て、録画中のファイルを除外する
 - SFTPGo で削除した録画は、EPGStation の録画一覧にファイルのない録画として残る（許容している）
-- `/encoded` には上書き・削除の権限がない（どのユーザーにもない）。誤ってアップロードしたファイルは Pi 上で消す
+- `/encoded` には上書き・削除の権限がない（どのユーザーにもない。`genius` の `/share/encoded` も読み取りのみ）。誤ってアップロードしたファイルは Pi 上で消す
 
 - API の仕様: `http://192.168.10.55:8080/openapi/`（Swagger UI）
 - ブラウザ: `http://192.168.10.55:8080/`（Web クライアント）
