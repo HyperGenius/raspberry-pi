@@ -15,6 +15,10 @@ vault_sftpgo_genius_password_hash: "$6$..."
 # EPGStation（roles/epgstation）の DB（MariaDB）のパスワード。8 文字以上。DB の初期化時にだけ使われる
 vault_epgstation_db_password: "your-db-password"
 
+# FreshRSS（roles/freshrss）のパスワード。8 文字以上で、ログイン用（ブラウザ）と API 用を別にする。ログイン用はユーザーを作るときにだけ使われる
+vault_freshrss_password: "your-login-password"
+vault_freshrss_api_password: "your-api-password"
+
 # Grafana Cloud（roles/alloy）の Prometheus の remote_write の送信先と認証。group_vars/monitoring から参照する
 #   URL・ユーザー: grafana.com の My Account → スタック → Prometheus の「Details」の Remote Write Endpoint・Username / Instance ID
 #   トークン: Cloud access policy（Realm はスタック、スコープは metrics:write だけ）の「Add token」で発行する

@@ -15,7 +15,7 @@ Raspberry Pi のプロビジョニング用 IaC（Ansible）と、監視（Grafa
 │       │   ├── all.yml
 │       │   └── raspberry_pi/
 │       │       └── main.yml
-│       ├── vault.yml         # 秘密情報（ansible-vault で暗号化、Git 管理外。prepare_sd.yml と site.yml の sftpgo・epgstation・alloy だけが読み込む）
+│       ├── vault.yml         # 秘密情報（ansible-vault で暗号化、Git 管理外。prepare_sd.yml と site.yml の sftpgo・epgstation・freshrss・alloy だけが読み込む）
 │       ├── vault.yml.example
 │       └── host_vars/        # ホスト固有の変数（1台 = 1ファイル）
 │           ├── rpi-01.yml
@@ -41,6 +41,7 @@ Raspberry Pi のプロビジョニング用 IaC（Ansible）と、監視（Grafa
 │   ├── sftpgo/               # SFTPGo で USB のディレクトリを LAN に公開する（REST API / WebDAV / Web クライアント）
 │   ├── epgstation/           # Mirakurun + EPGStation でテレビ番組を録画する（PX-S1UD、ハードウェアエンコード）
 │   ├── plex/                 # Plex Media Server で USB のディレクトリを LAN に配信する
+│   ├── freshrss/             # FreshRSS で RSS を集約し、記事を 👍 / 👎 で仕分ける
 │   ├── alloy/                # Grafana Alloy でメトリクス（容量・温度・CPU・メモリ・サービスとコンテナの状態）を Grafana Cloud に送る
 │   ├── common/               # 全台共通の初期設定
 │   └── time_sync/            # 時刻の同期（systemd-timesyncd）と、起動時に録画系の unit を同期の後にする
@@ -261,7 +262,7 @@ Raspberry Pi 4 には RTC がないため、起動直後の時刻は前回保存
 - 時刻の保存の間隔は 5 分のままにする。書き込みは clock ファイルの mtime の更新だけなので、SD カードへの影響は小さい。起動直後のずれは主に電源を切っていた時間で決まり、間隔を短くしてもあまり縮まらない。録画系の unit は同期を待ってから起動するため、このずれの影響を受けない
 - 起動時の同期待ち: `systemd-time-wait-sync.service` が同期まで終わらず、`time_sync_wait_units` の unit はその後（`time-sync.target` の後）に起動する
   - `epgstation.service`（Mirakurun・DB・EPGStation の compose）を待たせる
-  - `docker.service` も待たせる。電源が落ちた後は、`compose down` されずに残ったコンテナ（`restart: unless-stopped`）を、dockerd が `epgstation.service` より先に起動するため。そのため sftpgo・plex の起動も同期まで待つ（2026-10-11 の起動では、Docker の起動から同期まで約 7 秒）
+  - `docker.service` も待たせる。電源が落ちた後は、`compose down` されずに残ったコンテナ（`restart: unless-stopped`）を、dockerd が `epgstation.service` より先に起動するため。そのため sftpgo・plex・freshrss の起動も同期まで待つ（2026-10-11 の起動では、Docker の起動から同期まで約 7 秒）
   - OnCalendar の timer（`apt-daily.timer` など）は、systemd が自動で `time-sync.target` の後にする
 - NTP サーバーにつながらないときは、`time_sync_wait_timeout`（既定 2 分）で待つのをやめる。`systemd-time-wait-sync.service` は failed になり、待っていた unit は同期前の時刻で起動する（起動が止まり続けることはない）
 - unit の drop-in は `daemon-reload` だけで反映する（`After=` は起動時にだけ効くため、unit は再起動しない。録画中でも実行できる）。unit がまだなくてもよい。`time_sync_wait_units` から外した unit の drop-in は削除する
@@ -788,6 +789,105 @@ ssh -o HostKeyAlias=rpi-01 -i ~/.ssh/id_ed25519_rp4 -L 32400:127.0.0.1:32400 gen
 - ライブラリにするディレクトリは USB の ext4 配下の必要なものに限定する
 - Plex のデータ（`/mnt/data/plex`）の容量を監視する（ライブラリが大きくなると数 GB になる）
 
+## RSS リーダー（roles/freshrss）
+
+[FreshRSS](https://freshrss.org/) の公式イメージを Docker で動かし、技術系ニュース（日本語・英語）を集約する。記事に 👍 / 👎 のラベルを付けて貯め、個人用フィルタの教師データにする。`freshrss` グループのホスト（`hosts.yml`）だけに適用する。**LAN の中だけで使う。**
+
+| 構成 | 内容 |
+|---|---|
+| `/opt/freshrss/compose.yml` | docker compose の定義（秘密情報は含まない） |
+| `/etc/systemd/system/freshrss.service` | `docker compose up` / `down` を行う |
+| Docker の volume `freshrss_data` | 設定と DB（SQLite）。SD カードの p3 |
+| `/usr/local/libexec/freshrss-backup`、`/etc/systemd/system/freshrss-backup.{service,timer}` | データを毎日バックアップする。`RequiresMountsFor` で USB のマウントを待つ |
+| `freshrss_backup_dir`（既定 `/mnt/data/freshrss-backup`） | バックアップ（`root` の `0700`） |
+
+| 変数 | 既定 | 内容 |
+|---|---|---|
+| `freshrss_image` | `freshrss/freshrss:1.31.1` | イメージ（バージョンを固定する） |
+| `freshrss_http_port` | `8081` | ブラウザと API のポート |
+| `freshrss_base_url` | `""`（`rpi-01` は `http://192.168.10.55:8081`） | ブラウザで開く URL。最初のインストールのときにだけ使われる |
+| `freshrss_user` | `freshrss`（`rpi-01` は `genius`） | ユーザー（1 人だけ） |
+| `freshrss_password` / `freshrss_api_password` | vault の `vault_freshrss_password` / `vault_freshrss_api_password` | ログイン用と API 用のパスワード（8 文字以上。別にする） |
+| `freshrss_cron_min` | `7,37` | フィードを取得する時刻（毎時の分） |
+| `freshrss_opml_file` | `roles/freshrss/files/feeds.opml` | 初期フィード |
+| `freshrss_labels` | `👍`、`👎` | 仕分けに使うラベル（なければ作る） |
+| `freshrss_cpu_shares` | `512` | CPU の配分の重み（録画・エンコードに譲る） |
+| `freshrss_backup_keep` | `14` | 残すバックアップの世代の数 |
+| `freshrss_backup_schedule` | `*-*-* 04:50:00` | バックアップの時刻（systemd の `OnCalendar`。5 分以内のランダムな遅れがある） |
+
+- DB は USB ではなく SD カードの p3 に置く。`/mnt/data` は USB の切断が起きたことがあり、録画で埋まることもあるため。コンテナは USB を使わないので、USB が外れても動き続ける（その間のバックアップは失敗する）
+- パスワードはコンテナの環境変数や `compose.yml` に書かず、標準入力で渡す。ログイン用のパスワードはユーザーを作るときにだけ使われる。API 用は、vault の値を変えて実行すると反映される
+- 記事の保持期間は FreshRSS の既定（3 か月、1 フィードあたり最大 200 件・最少 50 件）。**ラベル付きの記事は自動削除されない**（この設定が無効になっていると Ansible が失敗する）。フィードやカテゴリごとにアーカイブの設定を変えるときは、「ラベルを消去しない」を外さないこと
+- 実行前に、`docker compose` が使えること、`freshrss_backup_dir` の親が USB の ext4 上にあることを確認する。最後に、API にログインできること、ラベルとフィードがあることを確認する
+- `--check` では、ユーザー・ラベル・フィードの変更の予定は表示しない（FreshRSS の中にあるため）
+- 単独で実行する場合は `--tags freshrss`。監視の対象に加えるため、初回は `alloy` も実行する
+
+```sh
+ansible-vault edit inventories/home/vault.yml      # vault_freshrss_password / vault_freshrss_api_password を追加
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags freshrss,alloy --ask-vault-pass
+```
+
+`http://192.168.10.55:8081/` を PC・スマホのブラウザで開き、`freshrss_user` でログインする。最初の記事は、次の定期取得（最大 30 分後）で入る。すぐに取得するには次を実行する。
+
+```sh
+docker exec --user www-data freshrss cli/actualize-user.php --user genius
+```
+
+#### 仕分け
+
+記事のラベルのメニューから 👍 か 👎 を選ぶ。PC では、記事を開いて `L` キーでラベルのメニューを開き、続けて数字キーで選べる（キーの割り当ては「設定 → ショートカット」）。
+
+#### フィードを追加・削除する
+
+- 画面から追加・削除してよい。Ansible は、`feeds.opml` の内容が変わったときにだけインポートする
+- インポートは追加だけで、`feeds.opml` から消したフィードは解除されない。解除は画面で行い、`feeds.opml` からも消す（残っていると、次に `feeds.opml` を変えたときに戻る）。フィードを解除すると、その記事はラベル付きのものも消える
+- 画面での変更を反映するには、次の出力を見て `feeds.opml` を直す。**公開リポジトリなので、トークン入りの URL など非公開のフィードは書かない**
+
+```sh
+docker exec --user www-data freshrss cli/export-opml-for-user.php --user genius
+```
+
+#### ラベル付きの記事を API で取り出す
+
+Google Reader 互換 API を使う。
+
+```sh
+B=http://192.168.10.55:8081/api/greader.php
+read -rs PASS                      # API 用のパスワード
+AUTH=$(curl -s --data-urlencode "Email=genius" --data-urlencode "Passwd=$PASS" $B/accounts/ClientLogin | sed -n 's/^Auth=//p')
+
+# %F0%9F%91%8D は 👍、%F0%9F%91%8E は 👎。続きがあれば応答に continuation があるので、&c=<continuation> を付けて取得する
+curl -s -H "Authorization: GoogleLogin auth=$AUTH" "$B/reader/api/0/stream/contents/user/-/label/%F0%9F%91%8D?n=100" \
+  | jq '.items[] | {title, url: .canonical[0].href, summary: .summary.content}'
+```
+
+`summary` はフィードが配信している本文か要約（HTML）。フィードによっては短い（Hacker News はコメントへのリンクだけ）。
+
+#### バックアップと復元
+
+毎日、DB（`cli/db-backup.php` で書き出したもの）と設定を `freshrss-<日時>.tar.gz` に固める。書き出した DB を検査してから保存し、古い世代を消す。すぐに実行するには `sudo systemctl start freshrss-backup`、結果は `journalctl -u freshrss-backup`。失敗しても Slack には通知されないので、ときどき `sudo ls -l /mnt/data/freshrss-backup` で日付を確かめる。
+
+復元（今のデータは、バックアップの時点の内容に置き換わる）:
+
+```sh
+# SD カードを作り直した場合は、先に Ansible（--tags freshrss）でコンテナを作る
+sudo sh -c 'docker exec -i freshrss tar -xzf - -C /var/www/FreshRSS/data < /mnt/data/freshrss-backup/freshrss-<日時>.tar.gz'
+docker exec --user www-data freshrss cli/db-restore.php --delete-backup --force-overwrite
+sudo systemctl restart freshrss
+```
+
+パスワードもバックアップの時点に戻る。API 用は、もう一度 Ansible を実行すると vault の値になる。
+
+#### イメージを更新する
+
+`sudo systemctl start freshrss-backup` でバックアップを取ってから、`freshrss_image` を変えて `--tags freshrss` を実行する（データは volume に残る）。
+
+運用規約:
+
+- LAN の外に公開しない（ルーターのポートを開けない）。HTTP なので、ほかで使っているパスワードを使わない
+- `docker volume rm freshrss_data` や `docker compose down -v` を実行しない（記事とラベルが消える）
+- バックアップを SFTPGo で公開する場所（`/mnt/share` など）に置かない（パスワードのハッシュを含む）
+
 ## 監視（roles/alloy）
 
 [Grafana Alloy](https://grafana.com/docs/alloy/latest/) をホストに apt で導入し、ストレージの容量・CPU の温度・CPU・メモリの使用率と、docker compose のサービス・コンテナの状態を Grafana Cloud（無料枠）の Prometheus に送る。`monitoring` グループのホスト（`hosts.yml`）だけに適用する。ダッシュボード・アラート（Slack への通知）は Terraform で管理する（「ダッシュボード・アラート（terraform/grafana-cloud）」を参照）。
@@ -810,7 +910,7 @@ ssh -o HostKeyAlias=rpi-01 -i ~/.ssh/id_ed25519_rp4 -L 32400:127.0.0.1:32400 gen
 | `alloy_scrape_interval` | `60s` | 収集の間隔（Grafana Cloud の 1 DPM に合わせる。短くしない） |
 | `alloy_collectors` | `cpu`, `meminfo`, `loadavg`, `filesystem`, `thermal_zone`, `hwmon`, `uname` | 有効にするコレクタ（ほかは無効） |
 | `alloy_filesystem_mount_points` | `/`, `/var/lib/docker`, `/mnt/data`, `/mnt/share` | 容量を送るマウント先（SD カードの p2・p3 と USB） |
-| `alloy_compose_units` | `[]`（`group_vars/monitoring` で、ホストが所属する sftpgo / epgstation / plex グループから決める） | docker compose を起動する unit。空でなければ `systemd`・`textfile` コレクタを加える |
+| `alloy_compose_units` | `[]`（`group_vars/monitoring` で、ホストが所属する sftpgo / epgstation / plex / freshrss グループから決める） | docker compose を起動する unit。空でなければ `systemd`・`textfile` コレクタを加える |
 
 | 見たいもの | メトリクス |
 |---|---|
@@ -974,7 +1074,7 @@ terraform plan    # 続けて実行すると差分がない（No changes）
 ```sh
 ansible-galaxy collection install -r requirements.yml
 
-# 全台（sftpgo・epgstation・monitoring グループのホストがあるため vault のパスワードが必要）
+# 全台（sftpgo・epgstation・freshrss・monitoring グループのホストがあるため vault のパスワードが必要）
 ansible-playbook playbooks/site.yml --ask-vault-pass
 
 # 特定のホストだけ

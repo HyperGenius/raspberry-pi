@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- FreshRSS の初期フィード（roles/freshrss）。公開リポジトリなので、トークン入りの URL など非公開のフィードは書かない -->
+<opml version="2.0">
+  <head>
+    <title>raspberry-pi FreshRSS feeds</title>
+  </head>
+  <body>
+    <outline text="技術（日本語）">
+      <outline type="rss" text="Publickey" xmlUrl="https://www.publickey1.jp/atom.xml" htmlUrl="https://www.publickey1.jp/"/>
+      <outline type="rss" text="Zenn トレンド" xmlUrl="https://zenn.dev/feed" htmlUrl="https://zenn.dev/"/>
+      <outline type="rss" text="Qiita 人気の記事" xmlUrl="https://qiita.com/popular-items/feed" htmlUrl="https://qiita.com/"/>
+      <outline type="rss" text="はてなブックマーク 人気エントリー（テクノロジー）" xmlUrl="https://b.hatena.ne.jp/hotentry/it.rss" htmlUrl="https://b.hatena.ne.jp/hotentry/it"/>
+      <outline type="rss" text="gihyo.jp" xmlUrl="https://gihyo.jp/feed/rss2" htmlUrl="https://gihyo.jp/"/>
+      <outline type="rss" text="@IT" xmlUrl="https://rss.itmedia.co.jp/rss/2.0/ait.xml" htmlUrl="https://atmarkit.itmedia.co.jp/"/>
+    </outline>
+    <outline text="Tech (English)">
+      <outline type="rss" text="Hacker News" xmlUrl="https://news.ycombinator.com/rss" htmlUrl="https://news.ycombinator.com/"/>
+      <outline type="rss" text="Lobsters" xmlUrl="https://lobste.rs/rss" htmlUrl="https://lobste.rs/"/>
+      <outline type="rss" text="LWN.net" xmlUrl="https://lwn.net/headlines/rss" htmlUrl="https://lwn.net/"/>
+      <outline type="rss" text="Simon Willison's Weblog" xmlUrl="https://simonwillison.net/atom/everything/" htmlUrl="https://simonwillison.net/"/>
+      <outline type="rss" text="The Cloudflare Blog" xmlUrl="https://blog.cloudflare.com/rss/" htmlUrl="https://blog.cloudflare.com/"/>
+      <outline type="rss" text="Raspberry Pi News" xmlUrl="https://www.raspberrypi.com/news/feed/" htmlUrl="https://www.raspberrypi.com/news/"/>
+    </outline>
+  </body>
+</opml>
