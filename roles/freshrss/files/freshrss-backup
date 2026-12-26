@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""FreshRSS のデータ（DB と設定）を tar.gz に固めて、指定のディレクトリに残す（roles/freshrss）。
+
+動いている DB（db.sqlite）はそのままコピーせず、FreshRSS の cli/db-backup.php で書き出した backup.sqlite を入れる。
+書き出した DB を検査してから置き換えるので、失敗したときは古い世代を消さない。
+復元の手順は README を見る。
+"""
+
+import argparse
+import os
+import pathlib
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+PREFIX = "freshrss-"
+SUFFIX = ".tar.gz"
+# 作り直せるもの（cache）、動いている DB、ログは入れない
+EXCLUDES = ["./cache/*", "./users/*/db.sqlite*", "./users/*/log*.txt"]
+
+
+def verify(archive):
+    """アーカイブに設定と DB があり、DB が壊れていないことを確かめる。ユーザーごとの記事の数を返す。"""
+    counts = {}
+    with tarfile.open(archive) as tar:
+        names = set(tar.getnames())
+        if "./config.php" not in names:
+            raise SystemExit("config.php がバックアップに入っていない")
+        for name in sorted(n for n in names if n.endswith("/backup.sqlite")):
+            user_dir = name.rsplit("/", 1)[0]
+            if f"{user_dir}/config.php" not in names:
+                raise SystemExit(f"{user_dir}/config.php がバックアップに入っていない")
+            with tempfile.NamedTemporaryFile(dir=archive.parent, prefix=".verify-") as f:
+                source = tar.extractfile(name)
+                while chunk := source.read(1 << 20):
+                    f.write(chunk)
+                f.flush()
+                db = sqlite3.connect(f"file:{f.name}?mode=ro&immutable=1", uri=True)
+                try:
+                    result = db.execute("PRAGMA integrity_check").fetchone()[0]
+                    if result != "ok":
+                        raise SystemExit(f"{name} が壊れている: {result}")
+                    counts[user_dir.rsplit("/", 1)[1]] = db.execute("SELECT COUNT(*) FROM entry").fetchone()[0]
+                finally:
+                    db.close()
+    if not counts:
+        raise SystemExit("DB がバックアップに 1 つも入っていない")
+    return counts
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--container", required=True, help="FreshRSS のコンテナの名前")
+    parser.add_argument("--data-dir", required=True, help="コンテナ内のデータのディレクトリ")
+    parser.add_argument("--keep", type=int, required=True, help="残す世代の数")
+    parser.add_argument("directory", type=pathlib.Path, help="バックアップを置くディレクトリ")
+    args = parser.parse_args()
+    if args.keep < 1:
+        parser.error("--keep は 1 以上にすること")
+
+    os.umask(0o077)  # パスワードのハッシュを含む
+    exec_user = ["docker", "exec", "--user", "www-data", args.container]
+    target = args.directory / f"{PREFIX}{time.strftime('%Y%m%dT%H%M%S')}{SUFFIX}"
+    partial = args.directory / f".{target.name}.partial"
+    # 強制終了したときに残った途中のファイルを消す
+    for old in args.directory.glob(f".{PREFIX}*.partial"):
+        old.unlink()
+
+    try:
+        subprocess.run([*exec_user, "cli/db-backup.php", "--quiet"], check=True)
+        with partial.open("wb") as f:
+            excludes = [f"--exclude={pattern}" for pattern in EXCLUDES]
+            tar = subprocess.run(
+                ["docker", "exec", args.container, "tar", "-C", args.data_dir, "-czf", "-", *excludes, "."], stdout=f
+            )
+            # 1 は「読んでいる間にファイルが変わった」。DB は書き出し済みのものなので、下の検査に通れば使える
+            if tar.returncode not in (0, 1):
+                raise SystemExit(f"tar が失敗した（終了コード {tar.returncode}）")
+            f.flush()
+            os.fsync(f.fileno())
+        counts = verify(partial)
+        partial.rename(target)
+    finally:
+        partial.unlink(missing_ok=True)
+        # 書き出した DB をコンテナ（SD カード）に残さない
+        subprocess.run([*exec_user, "sh", "-c", f"rm -f {args.data_dir}/users/*/backup.sqlite"], check=False)
+
+    summary = ", ".join(f"{user}: {count} 件" for user, count in counts.items())
+    print(f"{target}（{target.stat().st_size / 1024 / 1024:.1f} MiB、{summary}）")
+    for old in sorted(args.directory.glob(f"{PREFIX}*{SUFFIX}"))[: -args.keep]:
+        old.unlink()
+        print(f"古いバックアップを削除した: {old}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, subprocess.CalledProcessError, sqlite3.Error, tarfile.TarError) as e:
+        sys.exit(f"バックアップに失敗した: {e}")

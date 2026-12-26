@@ -1,0 +1,127 @@
+---
+# 実行順序: 設定の検証 → 実行前チェック → イメージ → compose.yml・systemd ユニット →（handler で反映）
+#          → ユーザー・API・ラベル・フィード → 検証 → バックアップ
+- name: Validate freshrss settings
+  ansible.builtin.assert:
+    that:
+      - freshrss_user is match('^[A-Za-z0-9]{1,38}$')
+      - freshrss_password | length >= 8
+      - freshrss_api_password | length >= 8
+      - freshrss_password != freshrss_api_password
+      - freshrss_http_port | int >= 1
+      - freshrss_http_port | int <= 65535
+      - freshrss_base_url is match('^(https?://[^\s/]+(/\S*)?)?$')
+      - freshrss_cron_min is match('^[0-9*/,-]+$')
+      - freshrss_labels | reject('match', '^[^<>&"/\s]+$') | list | length == 0
+      - freshrss_cpu_shares | int >= 2
+      - freshrss_backup_dir is match('^/[^\s]+[^/\s]$')
+      - freshrss_backup_keep | int >= 1
+    fail_msg: >-
+      freshrss_user は英数字 38 文字まで、パスワード（vault の項目は vault.yml.example を参照）は 8 文字以上で、ログイン用と API 用を別にすること。
+      freshrss_base_url は空か http(s) の URL、freshrss_cron_min は cron の分の書式（例: 7,37）、freshrss_labels は空白と < > & " / を含めないこと。
+      freshrss_backup_dir は絶対パス（末尾の / なし）、freshrss_backup_keep は 1 以上、freshrss_cpu_shares は 2 以上にすること
+    quiet: true
+
+# ---- 実行前チェック（何も変更する前に確認する）----
+- name: Check that docker compose is available
+  ansible.builtin.command: docker compose version
+  register: freshrss_compose_version
+  changed_when: false
+  failed_when: false
+  check_mode: false  # 読み取りのみ
+
+- name: Fail unless docker compose is available
+  ansible.builtin.assert:
+    that: freshrss_compose_version.rc == 0
+    fail_msg: docker compose が使えない。先に docker role（--tags docker）を実行すること
+    quiet: true
+
+# USB がマウントされていなければ、パスは SD カード（/）上になる
+- name: Find the filesystem under {{ freshrss_backup_dir }}
+  ansible.builtin.command: findmnt -n -o TARGET,FSTYPE --target {{ freshrss_backup_dir | dirname }}
+  register: freshrss_findmnt
+  changed_when: false
+  failed_when: false
+  check_mode: false  # 読み取りのみ
+
+- name: Fail unless the backup directory is on a USB ext4 volume
+  ansible.builtin.assert:
+    that:
+      - freshrss_findmnt.rc == 0
+      - freshrss_findmnt.stdout.split() | first != '/'
+      - freshrss_findmnt.stdout.split() | last == 'ext4'
+    fail_msg: >-
+      {{ freshrss_backup_dir }} が USB の ext4 上にない（{{ freshrss_findmnt.stdout | regex_replace('\s+', ' ') }}）。
+      USB がマウントされているか確認すること（--tags usb_storage）
+    quiet: true
+
+- name: Check the freshrss_backup_schedule
+  ansible.builtin.command:
+    argv: [systemd-analyze, calendar, "{{ freshrss_backup_schedule }}"]
+  changed_when: false
+  check_mode: false  # 読み取りのみ
+
+# ---- イメージ（起動時にネットワークに依存しないよう、先に取得しておく）----
+- name: Check whether {{ freshrss_image }} is present
+  ansible.builtin.command:
+    argv: [docker, image, inspect, "--format={{ '{{.Id}}' }}", "{{ freshrss_image }}"]
+  register: freshrss_image_inspect
+  changed_when: false
+  failed_when: false
+  check_mode: false  # 読み取りのみ
+
+- name: Pull {{ freshrss_image }}
+  ansible.builtin.command:
+    argv: [docker, pull, --quiet, "{{ freshrss_image }}"]
+  when: freshrss_image_inspect.rc != 0
+  changed_when: true
+
+# ---- 設定 ----
+- name: Create {{ freshrss_dir }}
+  ansible.builtin.file:
+    path: "{{ freshrss_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write compose.yml
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ freshrss_dir }}/compose.yml"
+    mode: "0644"
+    validate: docker compose -f %s config --quiet
+  notify: Restart freshrss
+
+- name: Check whether freshrss.service is installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/freshrss.service
+  register: freshrss_unit_stat
+
+- name: Install freshrss.service
+  ansible.builtin.template:
+    src: freshrss.service.j2
+    dest: /etc/systemd/system/freshrss.service
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart freshrss
+
+- name: Apply the changes before starting
+  ansible.builtin.meta: flush_handlers
+
+# --check で初めて導入する場合は、ユニットがまだないので起動しない
+- name: Start freshrss.service
+  ansible.builtin.systemd_service:
+    name: freshrss
+    enabled: true
+    state: started
+  when: not ansible_check_mode or freshrss_unit_stat.stat.exists
+
+# ユーザー・ラベル・フィードは FreshRSS の中（volume）にあり、--check では変更の予定を出せないので実行しない
+- name: Configure and verify FreshRSS
+  ansible.builtin.include_tasks: configure.yml
+  when: not ansible_check_mode
+
+- name: Back up FreshRSS with freshrss-backup
+  ansible.builtin.include_tasks: backup.yml

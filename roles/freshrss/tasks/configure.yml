@@ -1,0 +1,164 @@
+---
+# ユーザー・API のパスワード・ラベル・フィードを、なければ作る（main.yml から実行する）。
+# パスワードと API の認証の値を含むタスクは no_log にし、失敗は次の assert で表示する
+
+# ---- ユーザー ----
+- name: List the users
+  ansible.builtin.command:
+    argv: "{{ freshrss_exec + ['cli/list-users.php'] }}"
+  register: freshrss_users
+  changed_when: false
+
+- name: Create the user
+  ansible.builtin.command:
+    argv: "{{ freshrss_exec + ['cli/create-user.php', '--user', freshrss_user, '--password-file', '-', '--language', 'ja', '--no-default-feeds'] }}"
+    stdin: "{{ freshrss_password }}"
+  when: freshrss_user not in freshrss_users.stdout_lines
+  register: freshrss_user_create
+  changed_when: true
+  failed_when: false
+  no_log: true
+
+- name: Fail unless the user was created
+  ansible.builtin.assert:
+    that: freshrss_user_create.rc == 0
+    fail_msg: "ユーザー {{ freshrss_user }} を作れない: {{ freshrss_user_create.stderr }}"
+    quiet: true
+  when: freshrss_user_create is not skipped
+
+# ---- API のパスワード（今のパスワードでログインできなければ設定する）----
+- name: Log in to the API
+  ansible.builtin.uri:
+    url: "{{ freshrss_api_url }}/accounts/ClientLogin"
+    method: POST
+    body_format: form-urlencoded
+    body: &freshrss_login
+      Email: "{{ freshrss_user }}"
+      Passwd: "{{ freshrss_api_password }}"
+    status_code: [200, 401]
+    return_content: true
+  register: freshrss_login_first
+  no_log: true
+
+- name: Set the API password
+  ansible.builtin.command:
+    argv: "{{ freshrss_exec + ['cli/update-user.php', '--user', freshrss_user, '--api-password-file', '-'] }}"
+    stdin: "{{ freshrss_api_password }}"
+  when: freshrss_login_first.status == 401
+  changed_when: true
+  no_log: true
+
+# 設定ファイルは PHP にキャッシュされるため、新しいパスワードが使えるまで数秒かかることがある
+- name: Log in to the API with the new password
+  ansible.builtin.uri:
+    url: "{{ freshrss_api_url }}/accounts/ClientLogin"
+    method: POST
+    body_format: form-urlencoded
+    body: *freshrss_login
+    status_code: [200, 401]
+    return_content: true
+  when: freshrss_login_first.status == 401
+  register: freshrss_login_second
+  until: freshrss_login_second.status == 200
+  retries: 10
+  delay: 2
+  failed_when: false  # 次の assert で表示する
+  no_log: true
+
+- name: Fail unless the API accepts the password
+  ansible.builtin.assert:
+    that: 200 in [freshrss_login_first.status, freshrss_login_second.status | default(0)]
+    fail_msg: "FreshRSS の API にログインできない。{{ freshrss_user }} の API のパスワードを設定できたか確認すること"
+    quiet: true
+
+- name: Set the API headers
+  ansible.builtin.set_fact:
+    freshrss_api_headers:
+      Authorization: "GoogleLogin auth={{ freshrss_login_content | regex_search('(?m)^Auth=(.+)$', '\\1') | first }}"
+  vars:
+    freshrss_login_content: "{{ (freshrss_login_first if freshrss_login_first.status == 200 else freshrss_login_second).content }}"
+  no_log: true
+
+# ---- ラベル ----
+- name: Read the labels
+  ansible.builtin.uri:
+    url: "{{ freshrss_api_url }}/reader/api/0/tag/list?output=json"
+    headers: "{{ freshrss_api_headers }}"
+  register: freshrss_tags
+  no_log: true
+
+- name: Set the labels to create
+  ansible.builtin.set_fact:
+    freshrss_labels_missing: >-
+      {{ freshrss_labels | reject('in', freshrss_tags.json.tags | map(attribute='id') | map('regex_replace', '^user/-/label/', '') | list) | list }}
+
+- name: Read the token for changes
+  ansible.builtin.uri:
+    url: "{{ freshrss_api_url }}/reader/api/0/token"
+    headers: "{{ freshrss_api_headers }}"
+    return_content: true
+  register: freshrss_api_token
+  when: freshrss_labels_missing | length > 0
+  no_log: true
+
+# ラベルだけを作る API はない。記事に付けると作られるので、存在しない記事（ID 1）に付けて外す
+- name: Create the labels
+  ansible.builtin.uri:
+    url: "{{ freshrss_api_url }}/reader/api/0/edit-tag"
+    method: POST
+    headers: "{{ freshrss_api_headers }}"
+    body_format: form-urlencoded
+    body:
+      T: "{{ freshrss_api_token.content | trim }}"
+      i: "1"
+      a: user/-/label/{{ item }}
+      r: user/-/label/{{ item }}
+  loop: "{{ freshrss_labels_missing }}"
+  changed_when: true
+  no_log: true
+
+# ---- フィード ----
+- name: Read the hash of the imported OPML
+  ansible.builtin.command:
+    argv: "{{ freshrss_exec + ['cat', freshrss_opml_marker] }}"
+  register: freshrss_opml_imported
+  changed_when: false
+  failed_when: false
+
+# 登録済みのフィードはそのまま残る。記事は次の定期取得（freshrss_cron_min）で入る
+- name: Import the feeds
+  ansible.builtin.command:
+    argv: >-
+      {{ freshrss_exec + ['sh', '-euc',
+         'cat > /tmp/feeds.opml; cli/import-for-user.php --user "$1" --filename /tmp/feeds.opml; rm /tmp/feeds.opml; printf %s "$2" > "$3"',
+         'sh', freshrss_user, freshrss_opml_sha256, freshrss_opml_marker] }}
+    stdin: "{{ lookup('ansible.builtin.file', freshrss_opml_file, rstrip=false) }}"
+    stdin_add_newline: false
+  when: freshrss_opml_imported.stdout != freshrss_opml_sha256
+  changed_when: true
+
+# ---- 検証 ----
+- name: Read the labels and the feeds
+  ansible.builtin.uri:
+    url: "{{ freshrss_api_url }}/reader/api/0/{{ item }}/list?output=json"
+    headers: "{{ freshrss_api_headers }}"
+  loop: [tag, subscription]
+  register: freshrss_lists
+  no_log: true
+
+- name: Read the archiving settings
+  ansible.builtin.command:
+    argv: "{{ freshrss_exec + ['cli/reconfigure-user.php', '--user', freshrss_user, '--key', 'archiving'] }}"
+  register: freshrss_archiving
+  changed_when: false
+
+- name: Fail unless FreshRSS has the labels and the feeds, and keeps the labelled articles
+  ansible.builtin.assert:
+    that:
+      - freshrss_labels | difference(freshrss_lists.results[0].json.tags | map(attribute='id') | map('regex_replace', '^user/-/label/', '')) | length == 0
+      - freshrss_lists.results[1].json.subscriptions | length > 0
+      - (freshrss_archiving.stdout | from_json).keep_labels
+    fail_msg: >-
+      ラベル（{{ freshrss_labels | join(' ') }}）かフィード（{{ freshrss_lists.results[1].json.subscriptions | length }} 件）がないか、
+      ラベル付きの記事が自動削除の対象になっている（設定 → アーカイブの「ラベルを消去しない」を有効にすること）
+    quiet: true

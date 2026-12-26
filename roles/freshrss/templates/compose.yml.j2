@@ -1,0 +1,34 @@
+# {{ ansible_managed }}
+# freshrss.service（systemd）から起動する
+name: freshrss
+services:
+  freshrss:
+    image: {{ freshrss_image }}
+    container_name: {{ freshrss_container_name }}
+    restart: unless-stopped
+    # EPGStation（既定の 1024）と CPU を取り合ったときに譲る
+    cpu_shares: {{ freshrss_cpu_shares }}
+    environment:
+      TZ: {{ timezone | default('Asia/Tokyo') }}
+      # フィードの定期取得（イメージに内蔵の cron。毎時の分）
+      CRON_MIN: "{{ freshrss_cron_min }}"
+      # アクセスログは出さない（ヘルスチェックのたびに SD カードに書かない）
+      ENABLE_ACCESS_LOG: "0"
+      # 最初の起動でインストールする（volume が空のときだけ。初期設定の画面を LAN に見せない）。秘密情報はここに書かない
+      FRESHRSS_INSTALL: >-
+        --api-enabled --auth-type form --db-type sqlite --language ja
+        --default-user {{ freshrss_user }}{{ ' --base-url ' ~ freshrss_base_url if freshrss_base_url | length > 0 else '' }}
+    ports:
+      - "{{ freshrss_http_port }}:80"
+    healthcheck:
+      test: [CMD, cli/health.php]
+      interval: 120s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
+    volumes:
+      # 設定と DB（SQLite）。Docker の volume = SD カードの p3
+      - data:{{ freshrss_container_data_dir }}
+volumes:
+  data:

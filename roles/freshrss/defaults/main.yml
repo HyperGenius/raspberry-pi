@@ -1,0 +1,35 @@
+---
+# FreshRSS のイメージ（バージョンを固定する。上げるときは https://github.com/FreshRSS/FreshRSS/releases を確認する）
+freshrss_image: freshrss/freshrss:1.31.1
+
+# ホスト側のポート（ブラウザ・API）。8080 は SFTPGo が使う
+freshrss_http_port: 8081
+
+# ブラウザで開く URL（例: http://192.168.10.55:8081）。空なら設定しない。最初のインストールのときにだけ使われる
+freshrss_base_url: ""
+
+# ユーザー（1 人だけ。英数字）とパスワード。パスワードは vault に置く。
+# ログイン用のパスワードは、ユーザーを作るときにだけ使われる。API 用は、変えると次の実行で反映される
+freshrss_user: freshrss
+freshrss_password: "{{ vault_freshrss_password }}"
+freshrss_api_password: "{{ vault_freshrss_api_password }}"
+
+# フィードを取得する時刻（毎時の分。cron の書式）。イメージに内蔵の cron が実行する
+freshrss_cron_min: "7,37"
+
+# 初期フィード（OPML）。内容が変わったときにだけインポートする（追加だけで、消したフィードは解除されない）
+freshrss_opml_file: "{{ role_path }}/files/feeds.opml"
+
+# 仕分けに使うラベル。なければ作る（ここから消しても FreshRSS からは消さない）
+freshrss_labels: ["👍", "👎"]
+
+# CPU の配分の重み（Docker の既定は 1024）。EPGStation（録画・エンコード）と CPU を取り合ったときに譲る
+freshrss_cpu_shares: 512
+
+# ---- バックアップ（freshrss-backup.timer が毎日実行する）----
+# 置き場所（USB の ext4 上）。DB（SD カードの p3）と別のディスクにする。パスワードのハッシュを含むので、SFTPGo で公開する場所には置かない
+freshrss_backup_dir: /mnt/data/freshrss-backup
+# 残す世代の数
+freshrss_backup_keep: 14
+# systemd の OnCalendar の書式
+freshrss_backup_schedule: "*-*-* 04:50:00"
