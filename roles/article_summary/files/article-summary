@@ -38,6 +38,8 @@ MAX_CRAWL_DELAY = 60
 MIN_EXTRACTED_CHARS = 200
 # 一時的な失敗を含めて、これだけ試したらあきらめる
 MAX_ATTEMPTS = 3
+# API キーが無効（401）のときの終了コード。article-summary-metrics がほかの失敗と区別する（同じ値にする）
+EXIT_AUTH = 3
 
 # プロンプトを変えたら上げる。DB に記録するだけで、作成済みの要約は作り直さない
 PROMPT_VERSION = 1
@@ -297,6 +299,10 @@ class Summarizer:
         self.args = args
         self.client = anthropic.Anthropic(api_key=api_key, timeout=120)
 
+    def check_key(self):
+        """API キーとモデルが使えることを、課金されない API で確かめる。使えなければ API のエラーを投げる。"""
+        self.client.models.retrieve(self.args.model)
+
     def _cost(self, input_tokens, output_tokens):
         return (input_tokens * self.args.input_price + output_tokens * self.args.output_price) / 1_000_000
 
@@ -401,10 +407,23 @@ def export(db, directory):
         partial.rename(path)
 
 
-def process(db, summarizer, args):
-    """対象の記事を順に要約する。API のエラーがあれば 1 を返す。"""
+def report_api_error(error):
+    """処理を止める API のエラーをログに出し、終了コードを返す。"""
     import anthropic
 
+    print(f"API のエラーなので止める: {type(error).__name__}: {error.message}", file=sys.stderr)
+    return EXIT_AUTH if isinstance(error, anthropic.AuthenticationError) else 1
+
+
+def process(db, summarizer, args):
+    """対象の記事を順に要約する。終了コード（API のエラーがあれば 1、API キーが無効なら EXIT_AUTH）を返す。"""
+    import anthropic
+
+    # 対象の記事が 0 件の日も、キーの期限切れに気づけるようにする
+    try:
+        summarizer.check_key()
+    except anthropic.APIError as e:
+        return report_api_error(e)
     rows = targets(db, args)
     print(f"対象: {len(rows)} 件（1 回の上限 {args.max_articles} 件）")
     fetcher = Fetcher()
@@ -435,8 +454,7 @@ def process(db, summarizer, args):
             continue
         except anthropic.APIError as e:
             # 認証・レート制限・障害・接続の失敗。ほかの記事でも同じになるので止め、次の実行でやり直す
-            print(f"API のエラーなので止める: {type(e).__name__}: {e.message}", file=sys.stderr)
-            status = 1
+            status = report_api_error(e)
             break
         save(db, article_id, status="ok", attempts=attempts, **summary, source=source, source_chars=length,
              truncated=int(truncated), model=args.model, prompt_version=PROMPT_VERSION)

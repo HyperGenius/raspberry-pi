@@ -979,11 +979,14 @@ sudo systemctl start --no-block rss-embedding
 | `/opt/article-summary/build/` | イメージのビルドに使うファイル |
 | `/etc/article-summary/api-key` | Claude の API キー（`root` の `0600`）。標準入力でコンテナに渡す |
 | `/etc/systemd/system/article-summary.{service,timer}` | 毎日の実行 |
+| `/usr/local/libexec/article-summary-metrics` | 実行の結果とキーの期限を、下のメトリクスに書く（`ExecStopPost`。失敗・タイムアウトでも動く） |
+| `/run/compose-metrics/article_summary.prom` | メトリクス（Alloy の textfile コレクタが読む。tmpfs） |
 | `rss-embedding` の DB（`rss.sqlite`）の `summaries`・`api_usage` | 要約（作れなかった理由を含む）と、API の利用額 |
 | `/var/lib/article-summaries/<記事の ID>.json` | 拡張が読むファイル。DB から作り直せる |
 
 | 変数 | 既定 | 内容 |
 |---|---|---|
+| `article_summary_api_key_expires_on` | `""` | API キーの期限（`"2027-01-26"` の形。`host_vars` に書く）。7 日前から Slack に通知する。期限のないキーなら空にする |
 | `article_summary_model` | `claude-haiku-5-5` | モデル |
 | `article_summary_input_price` / `article_summary_output_price` | `0.10` / `0.50` | 100 万トークンあたりの[料金](https://platform.claude.com/docs/en/about-claude/pricing)（USD）。**モデルを変えたら必ず一緒に直す** |
 | `article_summary_monthly_budget_usd` | `2.5` | 月（UTC）の利用額の上限（USD、税抜き） |
@@ -997,12 +1000,13 @@ sudo systemctl start --no-block rss-embedding
 - 取得は robots.txt に従い、同じサイトには 5 秒以上空ける。LAN 内などの公開でないアドレスには接続しない（リダイレクト先も確かめる）。取得した全文は保存しない
 - 本文を取れなかった記事（有料、取得の拒否、PDF など）は、タイトルから推測せず「要約なし」と理由を表示する。一時的な失敗は 3 回まで試す
 - 記事の本文は信頼できない入力として扱う。LLM にはツールを持たせず、出力の形式を固定し、表示するときにエスケープする
+- 実行のたびに、最初に API キーが使えるかをモデルの情報の API（課金されない）で確かめる。対象の記事が 0 件の日も、期限切れに気づける
 - 要約は画面でだけ差し込み、API では返さない（`rss-embedding` が取り込む本文に混ざらないようにするため）
 
 #### 導入
 
 1. [Claude Console](https://platform.claude.com/) でクレジットを購入し（最低 $5。自動追加は無効にする）、API キーを作る
-2. vault に `vault_anthropic_api_key` を追加し、実行する
+2. vault に `vault_anthropic_api_key` を追加し、キーに期限があれば `host_vars` に `article_summary_api_key_expires_on` を書いて、実行する
 
 ```sh
 ansible-vault edit inventories/home/vault.yml
@@ -1013,13 +1017,21 @@ sudo systemctl start rss-embedding && sudo systemctl start --no-block article-su
 journalctl -fu article-summary
 ```
 
-API キーに有効期限を付けた場合は、期限の前に新しいキーを作り、vault の値を変えて `--tags article_summary` を実行する（確かめてから古いキーを消す）。期限が切れると、API が 401 を返して `article-summary` が失敗し、新しい要約が増えなくなる。🤔 の記事はあきらめた扱いにならず、キーを更新した後の実行で処理される。
-
 キーがないと `article_summary` のタスクで失敗する（`--tags` を付けずに `site.yml` を実行したときも同じ）。
+
+#### API キーの更新
+
+期限が切れると API が 401 を返し、新しい要約が増えなくなる。🤔 の記事はあきらめた扱いにならず、キーを更新した後の実行で処理される。
+
+1. Claude Console で新しいキーを作る（古いキーはまだ消さない）
+2. vault の `vault_anthropic_api_key` と、`inventories/home/host_vars/rpi-01.yml` の `article_summary_api_key_expires_on` を**両方**変える（期限のないキーなら `""`）
+3. `ansible-playbook playbooks/site.yml --limit rpi-01 --tags article_summary --ask-vault-pass`
+4. rpi-01 で `sudo systemctl start article-summary` を実行し、成功することを確かめる（期限の日付もこの実行でメトリクスに反映され、通知が解消する）
+5. Claude Console で古いキーを消す
 
 #### 確認する
 
-失敗しても Slack には通知されない。`systemctl status article-summary` と次の結果で確かめる。
+失敗・未実行・キーの期限は Slack に通知される（「ダッシュボード・アラート（terraform/grafana-cloud）」を参照）。「要約なし」の記事や、月の利用額の上限に達したときは通知されないので、次の結果で確かめる。
 
 ```sh
 DB=/var/lib/docker/volumes/rss_embedding_data/_data/rss.sqlite
@@ -1071,7 +1083,7 @@ sudo python3 -m sqlite3 $DB "DELETE FROM summaries WHERE status = 'failed'"
 - USB のマウントは待たない（USB が外れても、SD カードの容量・温度などは送り続ける）
 - サービス（unit）の状態は `systemd` コレクタで送る。`unit_include` で `alloy_compose_units` だけに絞る（全 unit を送ると系列が増えるため、`alloy_collectors` には `systemd`・`textfile` を入れない）
 - unit は `Type=oneshot` + `RemainAfterExit=yes` なので、起動後にコンテナが落ちても active のまま。そのため、コンテナの状態は `compose-metrics` で別に送る。各 unit の `WorkingDirectory` で `docker compose config` を実行して動いているべきコンテナを決め、`docker container inspect` の状態と合わせて書き出す。compose down で削除されたコンテナや、Docker が止まっているときも 0（動いていない）になる。失敗したときはファイルを更新しない（Grafana の「コンテナの状態を取得できない」で通知される）
-- textfile コレクタは `/run/compose-metrics`（`alloy_compose_metrics_dir`）の `*.prom` を全部読む。`roles/plex` の `plex-cleanup` もここに `plex_cleanup.prom` を書く（1 日 1 回）。「コンテナの状態を取得できない」は `node_textfile_mtime_seconds` の最新を見るので、`plex_cleanup.prom` の更新の直後（数分）は、`compose.prom` が止まっていても検知が遅れる
+- textfile コレクタは `/run/compose-metrics`（`alloy_compose_metrics_dir`）の `*.prom` を全部読む。`roles/plex` の `plex-cleanup` と `roles/article_summary` もここに `plex_cleanup.prom`・`article_summary.prom` を書く（1 日 1 回）。「コンテナの状態を取得できない」は `node_textfile_mtime_seconds` の最新を見るので、これらの更新の直後（数分）は、`compose.prom` が止まっていても検知が遅れる
 - `compose-metrics` は 1 回あたり CPU を約 1 秒使う（大半は `docker compose config`）。rpi-01 では送る系列が約 40 増えた（unit 15・コンテナ 15・ほか）
 - exporter はマウント先を除外の正規表現でしか絞れないため、`prometheus.relabel` で `alloy_filesystem_mount_points` 以外の `node_filesystem_*` を捨てる（`/run`・`/tmp`・`/boot/firmware` などは送らない）
 - 匿名の利用統計の送信（`--disable-reporting`）は無効にしている
@@ -1147,6 +1159,10 @@ roles/alloy が送るメトリクスのダッシュボードとアラートを�
 | コンテナの状態を取得できない | `compose-metrics` のファイルが 5 分更新されない、または読み込めない | `container_metrics_stale_for` |
 | Plex の視聴済み削除が実行されていない | 最後の実行（`plex_cleanup_last_run_timestamp_seconds`）から 30 時間経った（timer の停止・Pi の停止。一度も実行されていなければ検知できない） | `plex_cleanup_no_run_for` |
 | Plex の視聴済み削除の失敗 | 最後の実行が失敗（`plex_cleanup_last_success` が 0。Plex の API を読めない・削除できない）の状態が 5 分続く。次の実行で成功すると解決する | `plex_cleanup_failed_for` |
+| Claude の API キーの期限 | 記事の要約に使うキーの期限（`article_summary_api_key_expires_on`）まで 7 日を切った。期限が空なら通知しない | `article_summary_key_expiry_days` |
+| Claude の API キーが無効 | 記事の要約の最後の実行で、API がキーを拒否した（401。`article_summary_last_auth_error` が 1）状態が 5 分続く。次の実行で成功すると解決する | `article_summary_failed_for` |
+| 記事の要約の失敗 | 最後の実行が 401 以外で失敗（`article_summary_last_success` が 0。残高の不足・障害など）の状態が 5 分続く。次の実行で成功すると解決する | `article_summary_failed_for` |
+| 記事の要約が実行されていない | 最後の実行（`article_summary_last_run_timestamp_seconds`）から 30 時間経った（timer の停止・Pi の停止。一度も実行されていなければ検知できない） | `article_summary_no_run_for` |
 | Copy-Recordings が実行されていない | 最後の実行から 26 時間経った（タスクスケジューラ・PC・Alloy の停止） | `copy_recordings_no_run_for` |
 | Copy-Recordings の成功が続いていない | 実行はされているが、最後の成功から 48 時間経った（成功したことがない場合を含む） | `copy_recordings_no_success_for` |
 | Copy-Recordings の失敗 | `reason` が `config` / `epgstation` / `auth` / `failed` / `delete_stopped` の状態が 30 分続く（`recording` は異常ではない） | `copy_recordings_failed_for` |

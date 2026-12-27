@@ -336,3 +336,37 @@ variable "plex_cleanup_failed_for" {
     error_message = "plex_cleanup_failed_for は数字 + s / m / h にすること（例: 5m）。"
   }
 }
+
+# ---- 記事の要約（roles/article_summary の article-summary-metrics が書き出す article_summary_*）----
+variable "article_summary_key_expiry_days" {
+  description = "Claude の API キーの期限（article_summary_api_key_expires_on）までの日数がこの値を下回ったら通知する"
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = var.article_summary_key_expiry_days > 0
+    error_message = "article_summary_key_expiry_days は 0 より大きくすること。"
+  }
+}
+
+variable "article_summary_failed_for" {
+  description = "article-summary の最後の実行が失敗（API キーの拒否を含む）の状態がこの時間続いたら通知する"
+  type        = string
+  default     = "5m"
+
+  validation {
+    condition     = can(regex("^[0-9]+[smh]$", var.article_summary_failed_for))
+    error_message = "article_summary_failed_for は数字 + s / m / h にすること（例: 5m）。"
+  }
+}
+
+variable "article_summary_no_run_for" {
+  description = "article-summary（毎日 1 回）の最後の実行からこの時間経っても次の実行がなければ通知する"
+  type        = string
+  default     = "30h"
+
+  validation {
+    condition     = can(regex("^[0-9]+[mh]$", var.article_summary_no_run_for))
+    error_message = "article_summary_no_run_for は数字 + m / h にすること（例: 30h）。"
+  }
+}

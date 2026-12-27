@@ -44,6 +44,14 @@ locals {
   plex_cleanup_no_run_seconds = tonumber(regex("^[0-9]+", var.plex_cleanup_no_run_for)) * (endswith(var.plex_cleanup_no_run_for, "h") ? 3600 : 60)
   plex_cleanup_since_run_expr = "time() - max by (instance) (max_over_time(plex_cleanup_last_run_timestamp_seconds{${local.selector}}[7d]))"
 
+  # 記事の要約（roles/article_summary の article-summary-metrics が textfile に書く article_summary_*）。
+  # 7d は article_summary_no_run_for より長くすること。キーの期限は早い日付にも直せるので、最大ではなく最後の値を使う。0 は期限なし
+  article_summary_no_run_seconds   = tonumber(regex("^[0-9]+", var.article_summary_no_run_for)) * (endswith(var.article_summary_no_run_for, "h") ? 3600 : 60)
+  article_summary_since_run_expr   = "time() - max by (instance) (max_over_time(article_summary_last_run_timestamp_seconds{${local.selector}}[7d]))"
+  article_summary_key_days_expr    = "(max by (instance) (last_over_time(article_summary_api_key_expires_timestamp_seconds{${local.selector}}[7d]) > 0) - time()) / 86400"
+  article_summary_auth_error_expr  = "max by (instance) (article_summary_last_auth_error{${local.selector}})"
+  article_summary_other_error_expr = "max by (instance) (1 - article_summary_last_success{${local.selector}}) unless on (instance) (${local.article_summary_auth_error_expr} == 1)"
+
   rules = [
     {
       name      = "空き容量の不足"
@@ -176,6 +184,46 @@ locals {
       for       = var.plex_cleanup_failed_for
       panel     = "container"
       summary   = "{{ $labels.instance }} の Plex の視聴済み削除（plex-cleanup）が失敗した（journalctl -u plex-cleanup を確認する。Plex が起動していない・ライブラリを削除できない可能性）"
+    },
+    {
+      # 期限の日付は手で書く（article_summary_api_key_expires_on）。直し忘れても、切れた後は下の 401 のルールで気づく
+      name      = "Claude の API キーの期限"
+      expr      = local.article_summary_key_days_expr
+      evaluator = "lt"
+      threshold = var.article_summary_key_expiry_days
+      for       = "0s"
+      panel     = "container"
+      summary   = "{{ $labels.instance }} の記事の要約に使う Claude の API キーの期限まで {{ printf \"%.1f\" $values.A.Value }} 日（負なら期限切れ。しきい値: ${var.article_summary_key_expiry_days} 日未満）。README の「API キーの更新」に従って更新し、期限の日付も直す"
+    },
+    {
+      # 401。次の実行で成功するまで続く（1 日 1 回の実行）
+      name      = "Claude の API キーが無効"
+      expr      = local.article_summary_auth_error_expr
+      evaluator = "gt"
+      threshold = 0
+      for       = var.article_summary_failed_for
+      panel     = "container"
+      summary   = "{{ $labels.instance }} の記事の要約（article-summary）で、Claude の API キーが拒否された（401。期限切れか失効）。README の「API キーの更新」に従ってキーを更新する"
+    },
+    {
+      # 401 以外の失敗。401 は上のルールで通知するので、重複させない
+      name      = "記事の要約の失敗"
+      expr      = local.article_summary_other_error_expr
+      evaluator = "gt"
+      threshold = 0
+      for       = var.article_summary_failed_for
+      panel     = "container"
+      summary   = "{{ $labels.instance }} の記事の要約（article-summary）が失敗した（journalctl -u article-summary を確認する。残高の不足・API の障害・ネットワーク・Docker の可能性）"
+    },
+    {
+      # article-summary.timer が毎日実行する。止まると、キーの期限も更新されない（一度も実行されていなければ検知できない）
+      name      = "記事の要約が実行されていない"
+      expr      = local.article_summary_since_run_expr
+      evaluator = "gt"
+      threshold = local.article_summary_no_run_seconds
+      for       = "0s"
+      panel     = "container"
+      summary   = "{{ $labels.instance }} の記事の要約（article-summary）の最後の実行から {{ humanizeDuration $values.A.Value }} 経っている（しきい値: ${var.article_summary_no_run_for}。systemctl status article-summary.timer を確認する）"
     },
     {
       # 実行されていない（タスクスケジューラの停止・PC の停止・Alloy の停止など）

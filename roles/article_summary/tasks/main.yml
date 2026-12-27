@@ -1,5 +1,5 @@
 ---
-# 実行順序: 設定の検証 → 実行前チェック → イメージのビルド → API キー → systemd ユニット。
+# 実行順序: 設定の検証 → 実行前チェック → イメージのビルド → API キー → メトリクスのスクリプト → systemd ユニット。
 # freshrss・rss_embedding role と同じ play で、その後に実行する（freshrss_summaries_dir・rss_embedding_volume を使う）
 - name: Check that the API key is set
   ansible.builtin.assert:
@@ -7,6 +7,16 @@
       - article_summary_api_key | default('') is match('^sk-ant-\S+$')
     fail_msg: Claude の API キーがない。vault に vault_anthropic_api_key を追加すること（項目は vault.yml.example を参照）
     quiet: true
+
+# to_datetime は、2027-02-30 のような存在しない日付で失敗する
+- name: Validate article_summary_api_key_expires_on
+  ansible.builtin.assert:
+    that:
+      - article_summary_api_key_expires_on | string is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+      - (article_summary_api_key_expires_on | string | to_datetime('%Y-%m-%d')).year >= 2026
+    fail_msg: article_summary_api_key_expires_on は YYYY-MM-DD の日付（期限のないキーなら空）にすること
+    quiet: true
+  when: article_summary_api_key_expires_on | string | length > 0
 
 - name: Validate article_summary settings
   ansible.builtin.assert:
@@ -110,6 +120,19 @@
     group: root
     mode: "0600"
   no_log: true
+
+# ---- メトリクス ----
+- name: Create {{ article_summary_metrics_script | dirname }}
+  ansible.builtin.file:
+    path: "{{ article_summary_metrics_script | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: Install the article-summary-metrics script
+  ansible.builtin.copy:
+    src: article-summary-metrics
+    dest: "{{ article_summary_metrics_script }}"
+    mode: "0755"
 
 # ---- systemd ユニット ----
 - name: Check whether article-summary.timer is installed

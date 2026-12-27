@@ -4,6 +4,9 @@ article_summary_base_image: python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80
 
 # Claude の API キー。vault に置く
 article_summary_api_key: "{{ vault_anthropic_api_key }}"
+# キーの期限（例: "2027-01-26"。Claude Console で確かめる）。近づくと Slack に通知する。期限のないキーなら空にする。
+# キーを更新したら一緒に直す
+article_summary_api_key_expires_on: ""
 
 # モデルと、100 万トークンあたりの料金（USD。https://platform.claude.com/docs/en/about-claude/pricing）。
 # 料金は利用額の計算に使うので、モデルを変えたら必ず一緒に直す

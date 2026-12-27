@@ -11,4 +11,8 @@ article_summary_image: >-
       ~ lookup('ansible.builtin.file', 'article-summary')) | hash('sha1'))[:12]
   }}
 
+# 実行の結果とキーの期限を書き出すスクリプト（ExecStopPost）と、Alloy の textfile コレクタが読むディレクトリ（roles/alloy の alloy_compose_metrics_dir）
+article_summary_metrics_script: /usr/local/libexec/article-summary-metrics
+article_summary_metrics_file: /run/compose-metrics/article_summary.prom
+
 article_summary_units: [article-summary.service, article-summary.timer]
