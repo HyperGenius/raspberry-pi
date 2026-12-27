@@ -91,7 +91,7 @@
   failed_when: false
   check_mode: false  # 読み取りのみ
 
-# 初回はモデルとライブラリのダウンロードに数分かかる。古いタグのイメージは残る（README を参照）
+# 初回はモデルとライブラリのダウンロードに数分かかる。古いタグのイメージは残る（docs/spec/rss-embedding.md を参照）
 - name: Build {{ rss_embedding_image }}
   ansible.builtin.command:
     argv: [docker, build, --quiet, --tag, "{{ rss_embedding_image }}", "{{ rss_embedding_build_dir }}"]

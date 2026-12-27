@@ -1,6 +1,6 @@
 # scripts/（Windows PC 用 PowerShell）
 
-利用者向けの説明は README.md の「録画データを PC へコピーする」以降。ここの開発者向けの詳細は scripts/README.md。
+利用者向けの手順は docs/guide/setup-windows.md、仕様は docs/spec/windows-scripts.md。ここの開発者向けの詳細は scripts/README.md。
 
 ## 守ること
 - **Windows PowerShell 5.1 と PowerShell 7 の両方で動かす。** 変更後は両方で実行して確かめる（`powershell` と `pwsh`）
@@ -14,7 +14,7 @@
 ` が制御文字になって消える（README の `SleepAfterCopy` 登録例で `raspberry-pi` の `` が欠け、タスクが 2 回続けて起動に失敗した）。書いたあとに `grep` でパスを確認し、Edit ツールで直す
 - 「スリープしなかった」と言われたら、まず `copy-YYYYMMDD.log` の有無を見る。ログがない日は、スリープ以前に `CopyRecordings` が起動していない（タスクスケジューラの履歴 ID 129/114 と、System ログの復帰イベントで確かめる）。スリープ自体はイベント（Kernel-Power 187・42）と Power-Troubleshooter ID 1 の `SleepTime` で、実際に入ったか分かる
 - 電源・復帰まわりの文言は環境で違う。タイマー復帰は、この PC では `Device -ACPI Wake Alarm`（タスク名は出ない）。推測で書かず、システムログの実物（`Get-WinEvent`、Power-Troubleshooter ID 1）で確かめる
-- タスクスケジューラの登録は `Register-Tasks.ps1` と `windows/tasks/tasks.psd1` だけで行う。README に `Arguments += ...` や `Triggers + ...` のような「既存のタスクに足す」コマンドを書かない（2 回実行すると重複する）。タスクの項目を増やしたら、`Get-TaskSignature`（比較）にも足す
+- タスクスケジューラの登録は `Register-Tasks.ps1` と `windows/tasks/tasks.psd1` だけで行う。ドキュメントに `Arguments += ...` や `Triggers + ...` のような「既存のタスクに足す」コマンドを書かない（2 回実行すると重複する）。タスクの項目を増やしたら、`Get-TaskSignature`（比較）にも足す
 - `foreach ($x in @($v))` は、`$v` が `$null` のとき 5.1 でも 7 でも要素 1 つ（`$null`）になる。省略できる設定は `foreach ($x in $v)`（0 回）で回す
 - 変数名の大文字小文字は区別されない。`param([string]$Config)` のあとに `$config = ...` と書くと、ハッシュテーブルが文字列にされる（テストで踏んだ）
 

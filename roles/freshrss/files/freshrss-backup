@@ -3,7 +3,7 @@
 
 動いている DB（db.sqlite）はそのままコピーせず、FreshRSS の cli/db-backup.php で書き出した backup.sqlite を入れる。
 書き出した DB を検査してから置き換えるので、失敗したときは古い世代を消さない。
-復元の手順は README を見る。
+復元の手順は docs/guide/rss.md を見る。
 """
 
 import argparse
