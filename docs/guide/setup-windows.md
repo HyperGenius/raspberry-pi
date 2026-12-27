@@ -91,3 +91,32 @@ Alloy の導入（初回だけ。管理者権限の PowerShell で）:
 
 - 録画のあと自動で上げるには、`tasks.psd1` の `SleepAfterCopy` の `Arguments` を `@('-WaitForEncode', '-UploadAfterEncode')` にして `.\scripts\Register-Tasks.ps1` を再実行する。流れは `CopyRecordings` → `Add-EncodeTasks.ps1` → `SleepAfterCopy` → エンコード完了 → アップロード → スリープ。タイマーで起こした PC だけで動く（手で起こした PC では、エンコードの待ちもアップロードもしない）。アップロードの結果は `copy-YYYYMMDD.log` の `sleep:` の行（`upload:` 付き）に 1 行出る。スリープの判定には影響しない
 - 単体でも実行できる（タスクを別に登録する場合は、`ENCODE_OUTPUT_DIR` を使うので `Add-EncodeTasks.ps1` と同じ PC で実行する）
+
+## テキストを音声にする
+
+仕様と検証の結果は [spec/windows-tts.md](../spec/windows-tts.md)。NVIDIA の GPU が必要（CPU でも動くが、音声の長さの約 3 倍の時間がかかる）。
+
+1. [Irodori-TTS](https://github.com/Aratako/Irodori-TTS) を入れる。最新版ではなく、検証したコミットを使う（モデルの世代が変わると動かなくなるため）。別の場所に置くなら、`.env.ps1` に `IRODORI_TTS_DIR` を書く
+
+   ```powershell
+   git clone https://github.com/Aratako/Irodori-TTS.git C:\projects\Irodori-TTS
+   cd C:\projects\Irodori-TTS
+   git checkout f3c7855
+   uv sync --extra cu132
+   ```
+
+2. テキストファイルを渡して変換する。渡し方・サンプル・読み違いの直し方は [scripts/README.md](../../scripts/README.md)。初回だけモデル（約 5 GB）をダウンロードする
+
+### Irodori-TTS を更新する
+
+`git pull` で更新されるのはコードだけで、モデルは変わらない。コードが新しい世代の専用になると、`scripts/irodori_tts.py` に書いてあるモデル（v5-Small）を読めなくなる。
+
+1. `C:\projects\Irodori-TTS` で変更を見る。新しい世代の公開（`Release Irodori-TTS v…`）があれば、更新せず、先にスクリプトの対応を決める
+
+   ```powershell
+   git fetch
+   git log --oneline HEAD..origin/main
+   ```
+
+2. 問題がなければ `git checkout origin/main` と `uv sync --extra cu132` を実行し、短いテキストを 1 件変換して確かめる
+3. 動いたら、この手順と [spec/windows-tts.md](../spec/windows-tts.md) のコミットを書き換える。動かなければ `git checkout f3c7855` と `uv sync --extra cu132` で戻す

@@ -42,7 +42,7 @@ ansible-playbook playbooks/site.yml --limit rpi-01 --tags docker
 |---|---|
 | SD カードを準備して Pi を起動する、Pi を追加する | [setup-pi.md](docs/guide/setup-pi.md) |
 | 監視を準備する、アラートを変える、通知を止める | [setup-monitoring.md](docs/guide/setup-monitoring.md) |
-| Windows PC で録画のコピー・エンコード・アップロードを自動化する | [setup-windows.md](docs/guide/setup-windows.md) |
+| Windows PC で録画のコピー・エンコード・アップロードを自動化する、テキストを音声にする | [setup-windows.md](docs/guide/setup-windows.md) |
 | ファイル共有のユーザーを追加する、API で使う、ライブラリを移す | [sftpgo.md](docs/guide/sftpgo.md) |
 | チャンネルスキャン、Plex の登録、視聴済みの自動削除 | [tv.md](docs/guide/tv.md) |
 | 記事の仕分け、フィードの追加、復元、Claude の API キーの更新 | [rss.md](docs/guide/rss.md) |
@@ -62,3 +62,4 @@ ansible-playbook playbooks/site.yml --limit rpi-01 --tags docker
 | `alloy`（メトリクスの収集） | [alloy.md](docs/spec/alloy.md) |
 | `terraform/grafana-cloud`（ダッシュボード・アラート） | [grafana-cloud.md](docs/spec/grafana-cloud.md) |
 | `scripts/` `windows/`（Windows PC） | [windows-scripts.md](docs/spec/windows-scripts.md) |
+| 音声合成（TTS）の検証（Windows PC） | [windows-tts.md](docs/spec/windows-tts.md) |

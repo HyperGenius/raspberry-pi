@@ -10,6 +10,8 @@
 | `Register-Tasks.ps1` | `windows/tasks/tasks.psd1`（`.example` をコピーして作る。Git 管理外）の定義どおりに `\MyTasks\CopyRecordings` と `\MyTasks\SleepAfterCopy` を登録する（管理者権限）。冪等。`-WhatIf` で差分だけ表示 |
 | `Install-Alloy.ps1` | Grafana Alloy の導入と設定の配置（管理者権限） |
 | `Sleep-Computer.ps1` | タスクに起こされた PC をスリープに戻す（`\MyTasks\SleepAfterCopy` タスクから起動） |
+| `ConvertTo-Speech.ps1`・`irodori_tts.py` | テキストファイルを Irodori-TTS で音声にする（検証用。[windows-tts.md](windows-tts.md)） |
+| `windows/tts/readings.tsv` | 音声合成の前に置き換える、用語と読みの対応表 |
 | `windows/alloy/config.alloy.tmpl` | Alloy の設定のテンプレート |
 
 ## 全体の流れ

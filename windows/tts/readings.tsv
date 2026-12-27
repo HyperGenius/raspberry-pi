@@ -1,0 +1,36 @@
+# 用語<TAB>読み。合成の前に置き換える（scripts/ConvertTo-Speech.ps1）。大文字と小文字は区別しない
+kubectl	キューブコントロール
+kubelet	キューブレット
+etcd	エトセディー
+Nginx	エンジンエックス
+Grafana	グラファナ
+Docker	ドッカー
+PostgreSQL	ポストグレスキューエル
+SQLite	エスキューライト
+work_mem	ワークメム
+VACUUM	バキューム
+NVMe	エヌブイエムイー
+M.2	エムドットツー
+microSD	マイクロエスディー
+Raspberry Pi	ラズベリーパイ
+Ubuntu	ウブントゥ
+latest	レイテスト
+jq	ジェイキュー
+awk	オーク
+grep	グレップ
+chmod	チェンジモード
+get pods -A	ゲットポッズ、ハイフンエー
+sshd	エスエスエイチディー
+OpenSSH	オープンエスエスエイチ
+LoginGraceTime	ログイングレースタイム
+SHA-256	シャーにひゃくごじゅうろく
+tsc	ティーエスシー
+Rust	ラスト
+KV	ケーブイ
+YAML	ヤムル
+RAG	ラグ
+cache	キャッシュ
+build	ビルド
+ms	ミリ秒
+MB/s	メガバイト毎秒
+GB/s	ギガバイト毎秒
