@@ -91,3 +91,10 @@ Alloy の導入（初回だけ。管理者権限の PowerShell で）:
 
 - 録画のあと自動で上げるには、`tasks.psd1` の `SleepAfterCopy` の `Arguments` を `@('-WaitForEncode', '-UploadAfterEncode')` にして `.\scripts\Register-Tasks.ps1` を再実行する。流れは `CopyRecordings` → `Add-EncodeTasks.ps1` → `SleepAfterCopy` → エンコード完了 → アップロード → スリープ。タイマーで起こした PC だけで動く（手で起こした PC では、エンコードの待ちもアップロードもしない）。アップロードの結果は `copy-YYYYMMDD.log` の `sleep:` の行（`upload:` 付き）に 1 行出る。スリープの判定には影響しない
 - 単体でも実行できる（タスクを別に登録する場合は、`ENCODE_OUTPUT_DIR` を使うので `Add-EncodeTasks.ps1` と同じ PC で実行する）
+
+## テキストを音声にする
+
+仕様と検証の結果は [spec/windows-tts.md](../spec/windows-tts.md)。NVIDIA の GPU が必要（CPU でも動くが、音声の長さの約 3 倍の時間がかかる）。
+
+1. [Irodori-TTS](https://github.com/Aratako/Irodori-TTS) を `C:\projects\Irodori-TTS` に clone し、そのフォルダで `uv sync --extra cu132` を実行する。別の場所に置くなら、`.env.ps1` に `IRODORI_TTS_DIR` を書く
+2. テキストファイルを渡して変換する。渡し方・サンプル・読み違いの直し方は [scripts/README.md](../../scripts/README.md)。初回だけモデル（約 5 GB）をダウンロードする

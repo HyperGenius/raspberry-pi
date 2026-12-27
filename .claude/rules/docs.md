@@ -1,6 +1,7 @@
 ---
 paths:
   - "README.md"
+  - "scripts/README.md"
   - "docs/**"
   - "**/CLAUDE.md"
   - ".claude/rules/**"
@@ -15,6 +16,7 @@ paths:
 | `README.md` | 概要、最短の使い方、リンク集。150 行以内。詳細を書き足さない |
 | `docs/spec/` | 仕様: 構成のファイル、変数、挙動、設計の理由、運用規約 |
 | `docs/guide/` | 手順: 準備、導入、操作、復元、確認 |
+| `scripts/README.md` | 手で実行するスクリプトの使い方: コマンド例、入力、主な引数。仕様と理由は `docs/spec/` |
 | 各ディレクトリの `CLAUDE.md` | そのディレクトリだけの、AI が守ること |
 | `.claude/rules/` | 複数のディレクトリにまたがる、AI が守ること |
 
