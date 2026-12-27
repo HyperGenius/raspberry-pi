@@ -24,5 +24,11 @@ ExecStart=/usr/bin/docker run --rm --init --interactive --pull never --name arti
   --monthly-budget {{ article_summary_monthly_budget_usd }} --max-articles {{ article_summary_max_articles }} \
   --feed-min-chars {{ article_summary_feed_min_chars }} --max-chars {{ article_summary_max_chars }} \
   --memory-limit-mb {{ article_summary_memory_limit_mb }}
+# 失敗・タイムアウトでも、結果とキーの期限をメトリクスに書く（Terraform のアラートが使う）
+ExecStopPost={{ article_summary_metrics_script }} --output {{ article_summary_metrics_file }}{{ ' --key-expires-on ' ~ article_summary_api_key_expires_on if article_summary_api_key_expires_on | string | length > 0 else '' }}
+# メトリクスのディレクトリ（tmpfs）。compose-metrics.service（roles/alloy）と同じものを、消さずに共有する
+RuntimeDirectory={{ article_summary_metrics_file | dirname | basename }}
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
 # 途中で止めても、次の実行で残りを処理する
 TimeoutStartSec=2h
