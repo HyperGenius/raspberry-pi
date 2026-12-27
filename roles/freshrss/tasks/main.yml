@@ -16,10 +16,11 @@
       - freshrss_cpu_shares | int >= 2
       - freshrss_backup_dir is match('^/[^\s]+[^/\s]$')
       - freshrss_backup_keep | int >= 1
+      - freshrss_summaries_dir is match('^/[^\s:]+[^/\s:]$')
     fail_msg: >-
       freshrss_user は英数字 38 文字まで、パスワード（vault の項目は vault.yml.example を参照）は 8 文字以上で、ログイン用と API 用を別にすること。
       freshrss_base_url は空か http(s) の URL、freshrss_cron_min は cron の分の書式（例: 7,37）、freshrss_labels は空白と < > & " / を含めないこと。
-      freshrss_backup_dir は絶対パス（末尾の / なし）、freshrss_backup_keep は 1 以上、freshrss_cpu_shares は 2 以上にすること
+      freshrss_backup_dir と freshrss_summaries_dir は絶対パス（末尾の / なし）、freshrss_backup_keep は 1 以上、freshrss_cpu_shares は 2 以上にすること
     quiet: true
 
 # ---- 実行前チェック（何も変更する前に確認する）----
@@ -84,6 +85,26 @@
     owner: root
     group: root
     mode: "0755"
+
+# bind mount の元。なければ Docker が作ってしまうので、コンテナより先に作る
+- name: Create the directories for the extension and the summaries
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ freshrss_dir }}/extensions/{{ freshrss_extension_dir_name }}"
+    - "{{ freshrss_summaries_dir }}"
+
+- name: Copy the extension that shows the summaries
+  ansible.builtin.copy:
+    src: "{{ freshrss_extension_dir_name }}/{{ item }}"
+    dest: "{{ freshrss_dir }}/extensions/{{ freshrss_extension_dir_name }}/{{ item }}"
+    mode: "0644"
+  loop: [metadata.json, extension.php]
+  notify: Restart freshrss
 
 - name: Write compose.yml
   ansible.builtin.template:

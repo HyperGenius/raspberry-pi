@@ -21,10 +21,14 @@ freshrss_cron_min: "7,37"
 freshrss_opml_file: "{{ role_path }}/files/feeds.opml"
 
 # 仕分けに使うラベル。なければ作る（ここから消しても FreshRSS からは消さない）
-freshrss_labels: ["👍", "👎"]
+# 🤔 は「タイトルでは判断できない」で、roles/article_summary が要約する
+freshrss_labels: ["👍", "👎", "🤔"]
 
 # CPU の配分の重み（Docker の既定は 1024）。EPGStation（録画・エンコード）と CPU を取り合ったときに譲る
 freshrss_cpu_shares: 512
+
+# 記事の要約（<記事の ID>.json）を置くディレクトリ。roles/article_summary が書き、FreshRSS の拡張が記事の先頭に表示する。空でもよい
+freshrss_summaries_dir: /var/lib/article-summaries
 
 # ---- バックアップ（freshrss-backup.timer が毎日実行する）----
 # 置き場所（USB の ext4 上）。DB（SD カードの p3）と別のディスクにする。パスワードのハッシュを含むので、SFTPGo で公開する場所には置かない

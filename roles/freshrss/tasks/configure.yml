@@ -117,6 +117,15 @@
   changed_when: true
   no_log: true
 
+# ---- 拡張 ----
+# 配列の設定は cli/reconfigure-user.php では変えられない
+- name: Enable the extension that shows the summaries
+  ansible.builtin.command:
+    argv: "{{ freshrss_exec + ['php', '--', freshrss_user, freshrss_extension_name] }}"
+    stdin: "{{ lookup('ansible.builtin.file', 'enable-extension.php') }}"
+  register: freshrss_extension_enable
+  changed_when: freshrss_extension_enable.stdout is search('changed')
+
 # ---- フィード ----
 - name: Read the hash of the imported OPML
   ansible.builtin.command:

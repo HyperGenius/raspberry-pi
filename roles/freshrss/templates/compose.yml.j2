@@ -30,5 +30,8 @@ services:
     volumes:
       # 設定と DB（SQLite）。Docker の volume = SD カードの p3
       - data:{{ freshrss_container_data_dir }}
+      # 記事の要約と、それを表示する拡張（読み取り専用）
+      - {{ freshrss_dir }}/extensions/{{ freshrss_extension_dir_name }}:/var/www/FreshRSS/extensions/{{ freshrss_extension_dir_name }}:ro
+      - {{ freshrss_summaries_dir }}:/srv/article-summaries:ro
 volumes:
   data:

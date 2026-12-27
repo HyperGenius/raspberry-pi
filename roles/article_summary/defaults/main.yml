@@ -1,0 +1,32 @@
+---
+# ベースのイメージ（ダイジェストで固定する）
+article_summary_base_image: python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+
+# Claude の API キー。vault に置く
+article_summary_api_key: "{{ vault_anthropic_api_key }}"
+
+# モデルと、100 万トークンあたりの料金（USD。https://platform.claude.com/docs/en/about-claude/pricing）。
+# 料金は利用額の計算に使うので、モデルを変えたら必ず一緒に直す
+article_summary_model: claude-haiku-5-5
+article_summary_input_price: 0.10
+article_summary_output_price: 0.50
+
+# 費用の上限: 月（UTC）の利用額（USD、税抜き）と、1 回に処理する記事の数。月 500 円程度に収まる額にする
+article_summary_monthly_budget_usd: 2.5
+article_summary_max_articles: 30
+
+# フィードの本文がこれ以上長ければ（文字数）、全文を取得せずに使う
+article_summary_feed_min_chars: 1000
+# LLM に渡す本文の長さの上限（文字数）。長い部分は切り、要約に「途中まで」と表示する
+article_summary_max_chars: 30000
+
+# 要約するラベルと、判定済みのラベル（付いていれば要約しない）
+article_summary_hold_label: "🤔"
+article_summary_decided_labels: ["👍", "👎"]
+
+# 実行する時刻（systemd の OnCalendar の書式）。ラベルを取り込む rss-embedding（05:20）の後にする
+article_summary_schedule: "*-*-* 05:50:00"
+
+# CPU の配分の重み（Docker の既定は 1024。録画・エンコードを優先する）と、使うメモリの上限（MiB）
+article_summary_cpu_shares: 128
+article_summary_memory_limit_mb: 512

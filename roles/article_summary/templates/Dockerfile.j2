@@ -1,0 +1,7 @@
+# {{ ansible_managed }}
+FROM {{ article_summary_base_image }}
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --no-deps --only-binary=:all: --root-user-action=ignore --requirement /tmp/requirements.txt
+ENV PYTHONUNBUFFERED=1
+COPY --chmod=755 article-summary /usr/local/bin/article-summary
+ENTRYPOINT ["/usr/local/bin/article-summary"]
