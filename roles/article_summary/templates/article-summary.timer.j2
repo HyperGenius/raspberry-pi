@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# article-summary.service を定期的に実行する
+[Unit]
+Description=Summarize the held FreshRSS articles (timer)
+
+[Timer]
+OnCalendar={{ article_summary_schedule }}
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

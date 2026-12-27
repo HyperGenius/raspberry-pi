@@ -1,0 +1,8 @@
+{
+	"name": "Article Summary",
+	"author": "raspberry-pi (Ansible)",
+	"description": "roles/article_summary が作った要約を、記事の先頭に表示する",
+	"version": "1.0",
+	"entrypoint": "ArticleSummary",
+	"type": "user"
+}

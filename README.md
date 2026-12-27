@@ -15,7 +15,7 @@ Raspberry Pi のプロビジョニング用 IaC（Ansible）と、監視（Grafa
 │       │   ├── all.yml
 │       │   └── raspberry_pi/
 │       │       └── main.yml
-│       ├── vault.yml         # 秘密情報（ansible-vault で暗号化、Git 管理外。prepare_sd.yml と site.yml の sftpgo・epgstation・freshrss・rss_embedding・alloy だけが読み込む）
+│       ├── vault.yml         # 秘密情報（ansible-vault で暗号化、Git 管理外。prepare_sd.yml と site.yml の sftpgo・epgstation・freshrss・rss_embedding・article_summary・alloy だけが読み込む）
 │       ├── vault.yml.example
 │       └── host_vars/        # ホスト固有の変数（1台 = 1ファイル）
 │           ├── rpi-01.yml
@@ -41,8 +41,9 @@ Raspberry Pi のプロビジョニング用 IaC（Ansible）と、監視（Grafa
 │   ├── sftpgo/               # SFTPGo で USB のディレクトリを LAN に公開する（REST API / WebDAV / Web クライアント）
 │   ├── epgstation/           # Mirakurun + EPGStation でテレビ番組を録画する（PX-S1UD、ハードウェアエンコード）
 │   ├── plex/                 # Plex Media Server で USB のディレクトリを LAN に配信する
-│   ├── freshrss/             # FreshRSS で RSS を集約し、記事を 👍 / 👎 で仕分ける
+│   ├── freshrss/             # FreshRSS で RSS を集約し、記事を 👍 / 👎 / 🤔 で仕分ける
 │   ├── rss_embedding/        # FreshRSS の記事とラベルを取り出し、埋め込みを計算して貯める（スコアリングの土台）
+│   ├── article_summary/      # 🤔 を付けた記事の全文を取得し、LLM（Claude の API）で要約する
 │   ├── alloy/                # Grafana Alloy でメトリクス（容量・温度・CPU・メモリ・サービスとコンテナの状態）を Grafana Cloud に送る
 │   ├── common/               # 全台共通の初期設定
 │   └── time_sync/            # 時刻の同期（systemd-timesyncd）と、起動時に録画系の unit を同期の後にする
@@ -792,12 +793,13 @@ ssh -o HostKeyAlias=rpi-01 -i ~/.ssh/id_ed25519_rp4 -L 32400:127.0.0.1:32400 gen
 
 ## RSS リーダー（roles/freshrss）
 
-[FreshRSS](https://freshrss.org/) の公式イメージを Docker で動かし、技術系ニュース（日本語・英語）を集約する。記事に 👍 / 👎 のラベルを付けて貯め、個人用フィルタの教師データにする。`freshrss` グループのホスト（`hosts.yml`）だけに適用する。**LAN の中だけで使う。**
+[FreshRSS](https://freshrss.org/) の公式イメージを Docker で動かし、技術系ニュース（日本語・英語）を集約する。記事に 👍 / 👎 / 🤔 のラベルを付けて貯め、個人用フィルタの教師データにする。`freshrss` グループのホスト（`hosts.yml`）だけに適用する。**LAN の中だけで使う。**
 
 | 構成 | 内容 |
 |---|---|
 | `/opt/freshrss/compose.yml` | docker compose の定義（秘密情報は含まない） |
 | `/etc/systemd/system/freshrss.service` | `docker compose up` / `down` を行う |
+| `/opt/freshrss/extensions/xExtension-ArticleSummary/` | 要約を記事の先頭に表示する拡張（読み取り専用でマウントする） |
 | Docker の volume `freshrss_data` | 設定と DB（SQLite）。SD カードの p3 |
 | `/usr/local/libexec/freshrss-backup`、`/etc/systemd/system/freshrss-backup.{service,timer}` | データを毎日バックアップする。`RequiresMountsFor` で USB のマウントを待つ |
 | `freshrss_backup_dir`（既定 `/mnt/data/freshrss-backup`） | バックアップ（`root` の `0700`） |
@@ -811,7 +813,8 @@ ssh -o HostKeyAlias=rpi-01 -i ~/.ssh/id_ed25519_rp4 -L 32400:127.0.0.1:32400 gen
 | `freshrss_password` / `freshrss_api_password` | vault の `vault_freshrss_password` / `vault_freshrss_api_password` | ログイン用と API 用のパスワード（8 文字以上。別にする） |
 | `freshrss_cron_min` | `7,37` | フィードを取得する時刻（毎時の分） |
 | `freshrss_opml_file` | `roles/freshrss/files/feeds.opml` | 初期フィード |
-| `freshrss_labels` | `👍`、`👎` | 仕分けに使うラベル（なければ作る） |
+| `freshrss_labels` | `👍`、`👎`、`🤔` | 仕分けに使うラベル（なければ作る） |
+| `freshrss_summaries_dir` | `/var/lib/article-summaries` | 記事の要約の置き場所。`roles/article_summary` が書き、拡張が読む |
 | `freshrss_cpu_shares` | `512` | CPU の配分の重み（録画・エンコードに譲る） |
 | `freshrss_backup_keep` | `14` | 残すバックアップの世代の数 |
 | `freshrss_backup_schedule` | `*-*-* 04:50:00` | バックアップの時刻（systemd の `OnCalendar`。5 分以内のランダムな遅れがある） |
@@ -836,7 +839,14 @@ docker exec --user www-data freshrss cli/actualize-user.php --user genius
 
 #### 仕分け
 
-記事のラベルのメニューから 👍 か 👎 を選ぶ。PC では、記事を開いて `L` キーでラベルのメニューを開き、続けて数字キーで選べる（キーの割り当ては「設定 → ショートカット」）。
+2 段階で仕分ける。
+
+1. **1 周目**: タイトルだけを見て、👍（読みたい）・👎（興味がない）・🤔（内容を見ないと判断できない）のどれかを付ける。記事は開かない
+2. **2 周目**: 翌朝、サイドバーのラベル 🤔 を開き、要約（「記事の要約」を参照）を読んで 👍 か 👎 を付ける。🤔 は外さない（「タイトルでは判断できない記事」の教師データになる）
+
+「設定 → 表示」の記事のアイコンの表で、ヘッダーの「要約」と「ラベル」を有効にすると、記事を開かずに、一覧で要約を読んでラベルを付けられる。
+
+ラベルは、記事のラベルのメニューから選ぶ。PC では、記事を開いて `L` キーでラベルのメニューを開き、続けて数字キーで選べる（キーの割り当ては「設定 → ショートカット」）。
 
 #### フィードを追加・削除する
 
@@ -959,6 +969,65 @@ sudo systemctl start --no-block rss-embedding
 
 - `docker volume rm rss_embedding_data` を実行しない（FreshRSS から消えた記事とラベルは、作り直せない）
 - 設定やスクリプトを変えるとイメージのタグが変わる。古いイメージは `docker image ls local/rss-embedding` で確かめ、`docker image rm` で消す
+
+## 記事の要約（roles/article_summary）
+
+🤔 を付けた記事の全文を取得し、LLM（Claude の API）で日本語の短い要約（内容・要点・読者）を作る。要約は FreshRSS の拡張が記事の先頭に表示する。`freshrss` グループのホストに適用する。**記事の本文を外部の API に送る。**
+
+| 構成 | 内容 |
+|---|---|
+| `/opt/article-summary/build/` | イメージのビルドに使うファイル |
+| `/etc/article-summary/api-key` | Claude の API キー（`root` の `0600`）。標準入力でコンテナに渡す |
+| `/etc/systemd/system/article-summary.{service,timer}` | 毎日の実行 |
+| `rss-embedding` の DB（`rss.sqlite`）の `summaries`・`api_usage` | 要約（作れなかった理由を含む）と、API の利用額 |
+| `/var/lib/article-summaries/<記事の ID>.json` | 拡張が読むファイル。DB から作り直せる |
+
+| 変数 | 既定 | 内容 |
+|---|---|---|
+| `article_summary_model` | `claude-haiku-5-5` | モデル |
+| `article_summary_input_price` / `article_summary_output_price` | `0.10` / `0.50` | 100 万トークンあたりの[料金](https://platform.claude.com/docs/en/about-claude/pricing)（USD）。**モデルを変えたら必ず一緒に直す** |
+| `article_summary_monthly_budget_usd` | `2.5` | 月（UTC）の利用額の上限（USD、税抜き） |
+| `article_summary_max_articles` | `30` | 1 回に処理する記事の数の上限 |
+| `article_summary_feed_min_chars` | `1000` | フィードの本文がこれ以上長ければ、全文を取得せずに使う |
+| `article_summary_max_chars` | `30000` | LLM に渡す本文の長さの上限。超えた分は切り、要約に「途中まで」と表示する |
+| `article_summary_schedule` | `*-*-* 05:50:00` | 実行する時刻。ラベルを取り込む `rss-embedding`（05:20）の後にする |
+
+- 対象は、🤔 が付いていて、👍 / 👎 がまだなく、要約もない記事だけ。一度作った要約は作り直さない
+- 費用は、リクエストの前に「今月の利用額 + 今回の最大の額」が上限を超えないことを確かめ、超えるなら止める。応答を受け取れなかったリクエストは、最大の額で数える。料金の設定に基づく計算なので、**Claude Console でもクレジットの自動追加を無効にしておく**
+- 取得は robots.txt に従い、同じサイトには 5 秒以上空ける。LAN 内などの公開でないアドレスには接続しない（リダイレクト先も確かめる）。取得した全文は保存しない
+- 本文を取れなかった記事（有料、取得の拒否、PDF など）は、タイトルから推測せず「要約なし」と理由を表示する。一時的な失敗は 3 回まで試す
+- 記事の本文は信頼できない入力として扱う。LLM にはツールを持たせず、出力の形式を固定し、表示するときにエスケープする
+- 要約は画面でだけ差し込み、API では返さない（`rss-embedding` が取り込む本文に混ざらないようにするため）
+
+#### 導入
+
+1. [Claude Console](https://platform.claude.com/) でクレジットを購入し（最低 $5。自動追加は無効にする）、API キーを作る
+2. vault に `vault_anthropic_api_key` を追加し、実行する
+
+```sh
+ansible-vault edit inventories/home/vault.yml
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags freshrss,rss_embedding,article_summary --ask-vault-pass
+
+# rpi-01 で実行。翌朝を待たずに、ラベルを取り込んで要約する
+sudo systemctl start rss-embedding && sudo systemctl start --no-block article-summary
+journalctl -fu article-summary
+```
+
+キーがないと `article_summary` のタスクで失敗する（`--tags` を付けずに `site.yml` を実行したときも同じ）。
+
+#### 確認する
+
+失敗しても Slack には通知されない。`systemctl status article-summary` と次の結果で確かめる。
+
+```sh
+DB=/var/lib/docker/volumes/rss_embedding_data/_data/rss.sqlite
+# 今月の利用額（USD）
+sudo python3 -m sqlite3 $DB "SELECT COUNT(*), ROUND(SUM(cost_usd), 4) FROM api_usage WHERE requested_at >= unixepoch('now', 'start of month')"
+# 要約の取得率と、作れなかった理由
+sudo python3 -m sqlite3 $DB "SELECT status, source, reason, COUNT(*) FROM summaries GROUP BY 1, 2, 3 ORDER BY 4 DESC"
+# あきらめた記事を、次の実行でもう一度試す
+sudo python3 -m sqlite3 $DB "DELETE FROM summaries WHERE status = 'failed'"
+```
 
 ## 監視（roles/alloy）
 

@@ -1,0 +1,14 @@
+---
+article_summary_dir: /opt/article-summary
+article_summary_build_dir: "{{ article_summary_dir }}/build"
+# API キー（root だけが読める）。systemd が標準入力でコンテナに渡す
+article_summary_api_key_file: /etc/article-summary/api-key
+
+# イメージ（Pi 上でビルドする）。中身が変わるとタグが変わり、ビルドし直す
+article_summary_image: >-
+  local/article-summary:{{
+    ((lookup('ansible.builtin.template', 'Dockerfile.j2') ~ lookup('ansible.builtin.file', 'requirements.txt')
+      ~ lookup('ansible.builtin.file', 'article-summary')) | hash('sha1'))[:12]
+  }}
+
+article_summary_units: [article-summary.service, article-summary.timer]
