@@ -1,0 +1,21 @@
+# {{ ansible_managed }}
+# FreshRSS のデータを USB にバックアップする（freshrss-backup.timer が起動する）。USB がマウントされていなければ実行しない
+[Unit]
+Description=Back up FreshRSS
+Requires=docker.service
+After=docker.service freshrss.service
+RequiresMountsFor={{ freshrss_backup_dir }}
+
+[Service]
+Type=oneshot
+ExecStart={{ freshrss_backup_script }} --container {{ freshrss_container_name }} --data-dir {{ freshrss_container_data_dir }} --keep {{ freshrss_backup_keep }} {{ freshrss_backup_dir }}
+
+# 書き込めるのはバックアップの置き場所だけ
+ProtectSystem=strict
+ReadWritePaths={{ freshrss_backup_dir }}
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+# 録画・エンコードを邪魔しない
+Nice=10
+IOSchedulingClass=idle

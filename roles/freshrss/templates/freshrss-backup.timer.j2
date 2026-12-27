@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# freshrss-backup.service を定期的に実行する
+[Unit]
+Description=Back up FreshRSS (timer)
+
+[Timer]
+OnCalendar={{ freshrss_backup_schedule }}
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,19 @@
+---
+# compose.yml を置くディレクトリ（docker compose のプロジェクトディレクトリ）
+freshrss_dir: /opt/freshrss
+freshrss_container_name: freshrss
+
+# コンテナ内のデータ（Docker の volume）
+freshrss_container_data_dir: /var/www/FreshRSS/data
+# 最後にインポートした OPML のハッシュ。volume を作り直したらインポートし直すよう、volume の中に置く
+freshrss_opml_marker: "{{ freshrss_container_data_dir }}/.ansible-opml-sha256"
+freshrss_opml_sha256: "{{ lookup('ansible.builtin.file', freshrss_opml_file, rstrip=false) | hash('sha256') }}"
+
+# cli/*.php を www-data で実行する（パスワードなどは標準入力で渡し、引数・環境変数に残さない）
+freshrss_exec: [docker, exec, --interactive, --user, www-data, "{{ freshrss_container_name }}"]
+
+# Google Reader 互換 API
+freshrss_api_url: http://127.0.0.1:{{ freshrss_http_port }}/api/greader.php
+
+freshrss_backup_script: /usr/local/libexec/freshrss-backup
+freshrss_backup_units: [freshrss-backup.service, freshrss-backup.timer]

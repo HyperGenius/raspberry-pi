@@ -87,6 +87,21 @@
     - role: plex
       tags: [plex]
 
+# FreshRSS で RSS を集約する（freshrss グループのホストだけ）。
+# ユーザーのパスワードを vault から読み込むため --ask-vault-pass が必要
+- name: Aggregate feeds with FreshRSS
+  hosts: freshrss
+  become: true
+  pre_tasks:
+    - name: Load the secrets
+      ansible.builtin.include_vars:
+        file: "{{ inventory_dir }}/vault.yml"
+      tags: [freshrss]
+  roles:
+    # docker・usb_storage の後に実行する（バックアップの置き場所が USB の ext4 でなければ何もせずに失敗する）
+    - role: freshrss
+      tags: [freshrss]
+
 # Grafana Alloy でメトリクスを Grafana Cloud に送る（monitoring グループのホストだけ）。
 # Grafana Cloud のトークンを vault から読み込むため --ask-vault-pass が必要
 - name: Send metrics to Grafana Cloud with Alloy
