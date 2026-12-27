@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+# FreshRSS の記事とラベルを取り込み、埋め込みを計算する（rss-embedding.timer が起動する）。
+# USB は使わない。成功したら、USB へのバックアップを別の unit で実行する
+[Unit]
+Description=Collect FreshRSS articles and compute embeddings
+Requires=docker.service
+After=docker.service freshrss.service
+OnSuccess=rss-embedding-backup.service
+
+[Service]
+Type=oneshot
+# API のパスワードは標準入力で渡す（引数・環境変数に残さない）
+StandardInput=file:{{ rss_embedding_password_file }}
+StandardOutput=journal
+ExecStart={{ rss_embedding_docker_run }} --interactive --name rss-embedding --network host {{ rss_embedding_image }} update --url {{ freshrss_api_url }} --user {{ freshrss_user }} --threads {{ rss_embedding_threads }} --memory-limit-mb {{ rss_embedding_memory_limit_mb }}
+# 途中で止めても、次の実行で続きから処理する
+TimeoutStartSec=3h

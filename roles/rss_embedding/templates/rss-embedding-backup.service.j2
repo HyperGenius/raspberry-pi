@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+# 記事・ラベル・埋め込みの DB を USB にバックアップする（rss-embedding.service が成功したら起動する）。
+# USB がマウントされていなければ実行しない
+[Unit]
+Description=Back up the FreshRSS article embeddings
+Requires=docker.service
+After=docker.service rss-embedding.service
+RequiresMountsFor={{ rss_embedding_backup_dir }}
+
+[Service]
+Type=oneshot
+ExecStart={{ rss_embedding_docker_run }} --name rss-embedding-backup --network none --mount type=bind,src={{ rss_embedding_backup_dir }},dst=/backup {{ rss_embedding_image }} backup --keep {{ rss_embedding_backup_keep }} /backup
+TimeoutStartSec=30min

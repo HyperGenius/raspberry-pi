@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# rss-embedding.service を定期的に実行する
+[Unit]
+Description=Collect FreshRSS articles and compute embeddings (timer)
+
+[Timer]
+OnCalendar={{ rss_embedding_schedule }}
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

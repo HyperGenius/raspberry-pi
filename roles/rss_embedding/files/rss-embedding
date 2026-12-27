@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""FreshRSS の記事とラベルを取り出し、タイトルと本文の埋め込みを計算して SQLite に貯める（roles/rss_embedding）。
+
+FreshRSS からは Google Reader 互換 API で読むだけで、何も書き込まない。
+FreshRSS から消えた記事は、ラベルごとこちらの DB に残す。
+"""
+
+import argparse
+import datetime
+import hashlib
+import html.parser
+import json
+import os
+import pathlib
+import re
+import resource
+import sqlite3
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+LABEL_PREFIX = "user/-/label/"
+READING_LIST = "user/-/state/com.google/reading-list"
+# multilingual-e5 は入力に接頭辞が必要。検索ではなく特徴量として使うときは、どの文にも "query: " を付ける
+E5_PREFIX = "query: "
+BACKUP_PREFIX = "rss-embedding-"
+BACKUP_SUFFIX = ".sqlite"
+
+# labels は FreshRSS のラベルの名前のまま保存する。embeddings.vector は float32（リトルエンディアン）で、長さは 1 に正規化済み
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS articles (
+    id            INTEGER PRIMARY KEY,  -- FreshRSS の記事の ID
+    feed_id       TEXT NOT NULL,
+    feed_title    TEXT NOT NULL,
+    title         TEXT NOT NULL,
+    url           TEXT NOT NULL,
+    published_at  INTEGER NOT NULL,     -- UNIX 時刻
+    body          TEXT,                 -- HTML を除いた本文。空かリンクだけなら NULL
+    title_hash    TEXT NOT NULL,
+    body_hash     TEXT,
+    first_seen_at INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS labels (
+    article_id    INTEGER NOT NULL REFERENCES articles (id),
+    label         TEXT NOT NULL,
+    first_seen_at INTEGER NOT NULL,
+    PRIMARY KEY (article_id, label)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS embeddings (
+    article_id INTEGER NOT NULL REFERENCES articles (id),
+    kind       TEXT NOT NULL CHECK (kind IN ('title', 'body')),
+    model      TEXT NOT NULL,           -- 名前@リビジョン/ファイル
+    text_hash  TEXT NOT NULL,           -- 計算した文のハッシュ。articles と違えば計算し直す
+    tokens     INTEGER NOT NULL,        -- モデルに渡したトークン数
+    truncated  INTEGER NOT NULL,        -- 1 ならモデルの上限で切った
+    vector     BLOB NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (article_id, kind, model)
+);
+"""
+
+
+class TextExtractor(html.parser.HTMLParser):
+    """HTML から文を取り出す。リンクの外に文字があるかも調べる。"""
+
+    SKIP = {"script", "style"}
+    INLINE = {"a", "abbr", "b", "cite", "code", "em", "i", "kbd", "mark", "s", "small", "span", "strong", "sub", "sup", "u"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.outside = []
+        self.skipping = 0
+        self.in_link = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skipping += 1
+        elif tag == "a":
+            self.in_link += 1
+        if tag not in self.INLINE:
+            self.parts.append(" ")
+
+    def handle_startendtag(self, tag, attrs):
+        if tag not in self.INLINE:
+            self.parts.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP:
+            self.skipping = max(0, self.skipping - 1)
+        elif tag == "a":
+            self.in_link = max(0, self.in_link - 1)
+        if tag not in self.INLINE:
+            self.parts.append(" ")
+
+    def handle_data(self, data):
+        if self.skipping:
+            return
+        self.parts.append(data)
+        if not self.in_link:
+            self.outside.append(data)
+
+
+def squash(text):
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def body_text(content):
+    """本文の HTML を文にする。文字がないか、リンクだけ（Hacker News の "Comments" など）なら None。"""
+    extractor = TextExtractor()
+    extractor.feed(content)
+    extractor.close()
+    if not re.search(r"\w", "".join(extractor.outside)):
+        return None
+    return squash("".join(extractor.parts))
+
+
+def digest(text):
+    return None if text is None else hashlib.sha256(text.encode()).hexdigest()
+
+
+class FreshRSS:
+    """Google Reader 互換 API（読み取りだけ）。"""
+
+    def __init__(self, url, user, password):
+        self.url = url
+        self.headers = {}
+        # LAN 内の通信なので、環境変数のプロキシは使わない
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        body = urllib.parse.urlencode({"Email": user, "Passwd": password}).encode()
+        try:
+            login = self._read("/accounts/ClientLogin", body).decode()
+        except urllib.error.HTTPError as e:
+            raise SystemExit(f"FreshRSS の API にログインできない（HTTP {e.code}）。ユーザーと API のパスワードを確認すること")
+        token = re.search(r"^Auth=(.+)$", login, re.MULTILINE)
+        if not token:
+            raise SystemExit("FreshRSS の API のログインの応答に Auth がない")
+        self.headers = {"Authorization": f"GoogleLogin auth={token[1]}"}
+
+    def _read(self, path, body=None):
+        request = urllib.request.Request(self.url + path, data=body, headers=self.headers)
+        with self.opener.open(request, timeout=120) as response:
+            return response.read()
+
+    def _get(self, path, **params):
+        return json.loads(self._read(f"/reader/api/0/{path}?{urllib.parse.urlencode({'output': 'json', **params})}"))
+
+    def _pages(self, path, key, **params):
+        """continuation をたどって、すべての要素を返す。"""
+        continuation = None
+        while True:
+            page = self._get(path, **params, **({"c": continuation} if continuation else {}))
+            yield from page[key]
+            following = page.get("continuation")
+            if not following:
+                return
+            if following == continuation:
+                raise SystemExit(f"FreshRSS の API の continuation が進まない: {path}")
+            continuation = following
+
+    def articles(self):
+        # n を大きくすると、応答をまとめて読む分だけメモリを使う（本文の長いフィードがある）
+        yield from self._pages(f"stream/contents/{READING_LIST}", "items", n=200)
+
+    def labels(self):
+        """ラベルの名前 → 記事の ID の集合。カテゴリも同じ user/-/label/ で返るので、type で区別する。"""
+        tags = [t for t in self._get("tag/list")["tags"] if t["id"].startswith(LABEL_PREFIX)]
+        folders = {t["id"] for t in tags if t["type"] == "folder"}
+        result = {}
+        for tag in (t for t in tags if t["type"] == "tag"):
+            name = tag["id"].removeprefix(LABEL_PREFIX)
+            if tag["id"] in folders:
+                # API は同じ名前ならカテゴリを優先するので、ラベルの記事を取り出せない
+                raise SystemExit(f"ラベル「{name}」と同じ名前のカテゴリがある。どちらかの名前を変えること")
+            result[name] = {int(item["id"]) for item in self._pages("stream/items/ids", "itemRefs", s=tag["id"], n=1000)}
+        return result
+
+
+def article_id(item):
+    """tag:google.com,2005:reader/item/<16 進数> を、stream/items/ids と同じ 10 進数の ID にする。"""
+    return int(item["id"].rsplit("/", 1)[1], 16)
+
+
+def sync_articles(db, api, now):
+    """すべての記事を読み、新しいものと内容の変わったものを保存する。FreshRSS にあった記事の ID を返す。"""
+    known = {row[0]: row[1:] for row in db.execute("SELECT id, feed_title, title, url, title_hash, body_hash FROM articles")}
+    present, added, changed = set(), 0, 0
+    with db:
+        for item in api.articles():
+            key = article_id(item)
+            if key in present:
+                continue
+            present.add(key)
+            title = squash(item.get("title") or "")
+            body = body_text((item.get("summary") or item.get("content") or {}).get("content") or "")
+            links = item.get("canonical") or item.get("alternate") or [{}]
+            origin = item.get("origin") or {}
+            url, feed_title = links[0].get("href", ""), origin.get("title", "")
+            title_hash, body_hash = digest(title), digest(body)
+            if known.get(key) == (feed_title, title, url, title_hash, body_hash):
+                continue
+            if key in known:
+                changed += 1
+            else:
+                added += 1
+            db.execute(
+                "INSERT INTO articles VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET"
+                " feed_id = excluded.feed_id, feed_title = excluded.feed_title, title = excluded.title, url = excluded.url,"
+                " published_at = excluded.published_at, body = excluded.body, title_hash = excluded.title_hash,"
+                " body_hash = excluded.body_hash, updated_at = excluded.updated_at",
+                (key, origin.get("streamId", ""), feed_title, title, url, int(item.get("published") or 0),
+                 body, title_hash, body_hash, now, now),
+            )
+        # 本文がなくなった記事の、古い本文の埋め込みを消す
+        db.execute("DELETE FROM embeddings WHERE kind = 'body' AND article_id IN (SELECT id FROM articles WHERE body IS NULL)")
+    print(f"記事: FreshRSS に {len(present)} 件（新規 {added}、変更 {changed}）")
+    return present
+
+
+def sync_labels(db, api, present, now):
+    """ラベルを FreshRSS に合わせる。FreshRSS から消えた記事のラベルは、外されたのではないので残す。"""
+    wanted = {(key, name) for name, keys in api.labels().items() for key in keys if key in present}
+    stored = {row for row in db.execute("SELECT article_id, label FROM labels") if row[0] in present}
+    with db:
+        db.executemany("DELETE FROM labels WHERE article_id = ? AND label = ?", stored - wanted)
+        db.executemany("INSERT INTO labels VALUES (?, ?, ?)", [(*row, now) for row in wanted - stored])
+    totals = db.execute("SELECT label, COUNT(*) FROM labels GROUP BY label ORDER BY label").fetchall()
+    summary = "、".join(f"{name} {count} 件" for name, count in totals) or "なし"
+    print(f"ラベル: {summary}（追加 {len(wanted - stored)}、解除 {len(stored - wanted)}）")
+
+
+class Encoder:
+    """ONNX Runtime で埋め込みを計算する。"""
+
+    def __init__(self, directory, threads):
+        # ONNX Runtime は既定で利用状況を Microsoft に送る。読み込む前に止める
+        os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+        # 記事の取得だけなら要らないので、使うときに読み込む
+        import numpy
+        import onnxruntime
+        import tokenizers
+
+        self.np = numpy
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = threads
+        options.inter_op_num_threads = 1
+        # 計算の合間に CPU を空回りさせない（録画・エンコードに譲る）
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.session = onnxruntime.InferenceSession(
+            str(directory / "model.onnx"), options, providers=["CPUExecutionProvider"]
+        )
+        self.inputs = [i.name for i in self.session.get_inputs()]
+        self.tokenizer = tokenizers.Tokenizer.from_file(str(directory / "tokenizer.json"))
+        self.tokenizer.enable_truncation(max_length=512)
+
+    def encode(self, text):
+        """(ベクトル, トークン数, 切ったか) を返す。
+
+        動的量子化のモデルは、まとめて計算すると一緒に入れた文で値がわずかに変わるので、1 件ずつ計算する。
+        """
+        np = self.np
+        encoding = self.tokenizer.encode(E5_PREFIX + text)
+        ids = np.array([encoding.ids], dtype=np.int64)
+        feed = {"input_ids": ids, "attention_mask": np.ones_like(ids), "token_type_ids": np.zeros_like(ids)}
+        hidden = self.session.run(None, {name: feed[name] for name in self.inputs})[0][0]
+        vector = hidden.mean(axis=0)
+        vector = (vector / np.linalg.norm(vector)).astype("<f4")
+        if not np.isfinite(vector).all():
+            raise SystemExit("埋め込みの計算結果が不正（NaN か無限大）")
+        return vector.tobytes(), ids.shape[1], bool(encoding.overflowing)
+
+
+def embed(db, directory, model, threads):
+    """まだ計算していない（文かモデルが変わった）ものだけを計算する。1 件ずつ選び、まとめて保存する。"""
+    pending = []
+    for kind in ("title", "body"):
+        pending += [
+            (row[0], kind)
+            for row in db.execute(
+                f"SELECT a.id FROM articles a LEFT JOIN embeddings e ON e.article_id = a.id AND e.kind = ? AND e.model = ?"
+                f" WHERE a.{kind} IS NOT NULL AND e.text_hash IS NOT a.{kind}_hash ORDER BY a.id",
+                (kind, model),
+            )
+        ]
+    if not pending:
+        print("埋め込み: 計算するものはない")
+        return
+    print(f"埋め込み: {len(pending)} 件を計算する")
+    encoder = Encoder(directory, threads)
+    started = reported = time.monotonic()
+    truncated_count = 0
+    # 32 件ごとに保存する。途中で止まっても、次の実行で残りから続ける
+    for start in range(0, len(pending), 32):
+        rows = []
+        for key, kind in pending[start : start + 32]:
+            text, text_hash = db.execute(f"SELECT {kind}, {kind}_hash FROM articles WHERE id = ?", (key,)).fetchone()
+            vector, tokens, truncated = encoder.encode(text)
+            truncated_count += truncated
+            rows.append((key, kind, model, text_hash, tokens, truncated, vector, int(time.time())))
+        with db:
+            db.executemany("INSERT OR REPLACE INTO embeddings VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        if time.monotonic() - reported >= 60:
+            reported = time.monotonic()
+            print(f"  {start + len(rows)} / {len(pending)} 件", flush=True)
+    seconds = time.monotonic() - started
+    print(f"埋め込み: {len(pending)} 件を {seconds:.0f} 秒で計算した（上限で切ったもの {truncated_count} 件）")
+
+
+def update(args):
+    if args.memory_limit_mb:
+        # Raspberry Pi OS は既定でメモリの cgroup が無効で、docker の --memory が効かないため、プロセスの側で制限する
+        limit = args.memory_limit_mb * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_DATA, (limit, limit))
+    password = sys.stdin.readline().rstrip("\n")
+    if not password:
+        raise SystemExit("API のパスワードが標準入力にない")
+    started = time.monotonic()
+    now = int(time.time())
+    db = sqlite3.connect(args.db)
+    db.executescript(SCHEMA)
+    api = FreshRSS(args.url, args.user, password)
+    present = sync_articles(db, api, now)
+    sync_labels(db, api, present, now)
+    embed(db, args.model_dir, args.model, args.threads)
+    db.close()
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+    print(f"完了: {time.monotonic() - started:.0f} 秒、最大メモリ {peak:.0f} MiB")
+
+
+def backup(args):
+    if args.keep < 1:
+        raise SystemExit("--keep は 1 以上にすること")
+    os.umask(0o077)
+    name = f"{BACKUP_PREFIX}{datetime.datetime.now():%Y%m%dT%H%M%S}{BACKUP_SUFFIX}"
+    target, partial = args.directory / name, args.directory / f".{name}.partial"
+    # 強制終了したときに残った途中のファイルを消す
+    for old in args.directory.glob(f".{BACKUP_PREFIX}*.partial*"):
+        old.unlink()
+    source = sqlite3.connect(f"file:{args.db}?mode=rw", uri=True)
+    try:
+        copy = sqlite3.connect(partial)
+        try:
+            source.backup(copy)
+            result = copy.execute("PRAGMA integrity_check").fetchone()[0]
+            if result != "ok":
+                raise SystemExit(f"書き出した DB が壊れている: {result}")
+            count = copy.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
+        finally:
+            copy.close()
+        with partial.open("rb") as f:
+            os.fsync(f.fileno())
+        partial.rename(target)
+    finally:
+        source.close()
+        partial.unlink(missing_ok=True)
+    print(f"{target.name}（{target.stat().st_size / 1024 / 1024:.1f} MiB、記事 {count} 件）")
+    for old in sorted(args.directory.glob(f"{BACKUP_PREFIX}*{BACKUP_SUFFIX}"))[: -args.keep]:
+        old.unlink()
+        print(f"古いバックアップを削除した: {old.name}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--db", type=pathlib.Path, default="/data/rss.sqlite", help="貯める先の DB")
+    commands = parser.add_subparsers(required=True)
+
+    p = commands.add_parser("update", help="記事とラベルを取り込み、埋め込みを計算する（API のパスワードは標準入力）")
+    p.add_argument("--url", required=True, help="API の URL（.../api/greader.php）")
+    p.add_argument("--user", required=True, help="FreshRSS のユーザー")
+    p.add_argument("--threads", type=int, default=2, help="計算に使うスレッドの数")
+    p.add_argument("--memory-limit-mb", type=int, default=0, help="使うメモリの上限（0 で無制限）")
+    p.add_argument("--model-dir", type=pathlib.Path, default="/model", help="model.onnx と tokenizer.json の場所")
+    p.add_argument("--model", default=os.environ.get("MODEL_ID"), help="DB に記録するモデルの名前とバージョン")
+    p.set_defaults(run=update)
+
+    p = commands.add_parser("backup", help="DB を検査して複製し、古い世代を消す")
+    p.add_argument("--keep", type=int, required=True, help="残す世代の数")
+    p.add_argument("directory", type=pathlib.Path, help="バックアップを置くディレクトリ")
+    p.set_defaults(run=backup)
+
+    args = parser.parse_args()
+    if args.run is update and not args.model:
+        parser.error("--model か環境変数 MODEL_ID が必要")
+    args.run(args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, sqlite3.Error, MemoryError) as e:
+        sys.exit(f"失敗した: {type(e).__name__}: {e}")

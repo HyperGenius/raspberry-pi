@@ -1,0 +1,8 @@
+# --no-deps で入れるので、依存も含めてすべて書く。
+# huggingface_hub（tokenizers の依存）は、モデルを実行時にダウンロードしないので入れない
+flatbuffers==26.12.11
+numpy==2.5.5
+onnxruntime==1.32.0
+packaging==26.4
+protobuf==7.37.1
+tokenizers==0.23.3

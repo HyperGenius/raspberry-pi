@@ -1,0 +1,30 @@
+---
+# ベースのイメージ（ダイジェストで固定する）
+rss_embedding_base_image: python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+
+# 埋め込みのモデル（Hugging Face）。リビジョンとチェックサムで固定する。変えると、すべての記事を計算し直す（前のモデルの結果も DB に残る）。
+# 最初の要素が ONNX のモデル。model_qint8_avx512_vnni.onnx は 8 bit に量子化したもので、arm64 でも動く（fp32 の model.onnx の 1/4 の大きさ）
+rss_embedding_model: intfloat/multilingual-e5-small
+rss_embedding_model_revision: 614241f622f53c4eeff9890bdc4f31cfecc418b3
+rss_embedding_model_files:
+  - name: model.onnx
+    path: onnx/model_qint8_avx512_vnni.onnx
+    sha256: dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88
+  - name: tokenizer.json
+    path: tokenizer.json
+    sha256: 0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39
+
+# 実行する時刻（systemd の OnCalendar の書式）。freshrss-backup（04:50）の後にする
+rss_embedding_schedule: "*-*-* 05:20:00"
+
+# 録画・エンコードを優先する: CPU の配分の重み（Docker の既定は 1024）と、計算に使うスレッドの数（Pi 4B は 4 コア）
+rss_embedding_cpu_shares: 128
+rss_embedding_threads: 2
+# 使うメモリの上限（MiB）。超えるとこの処理だけが失敗する
+rss_embedding_memory_limit_mb: 1024
+
+# ---- バックアップ（rss-embedding が成功するたびに実行する）----
+# 置き場所（USB の ext4 上）。DB（SD カードの p3）と別のディスクにする
+rss_embedding_backup_dir: /mnt/data/rss-embedding-backup
+# 残す世代の数
+rss_embedding_backup_keep: 14
