@@ -1013,6 +1013,8 @@ sudo systemctl start rss-embedding && sudo systemctl start --no-block article-su
 journalctl -fu article-summary
 ```
 
+API キーに有効期限を付けた場合は、期限の前に新しいキーを作り、vault の値を変えて `--tags article_summary` を実行する（確かめてから古いキーを消す）。期限が切れると、API が 401 を返して `article-summary` が失敗し、新しい要約が増えなくなる。🤔 の記事はあきらめた扱いにならず、キーを更新した後の実行で処理される。
+
 キーがないと `article_summary` のタスクで失敗する（`--tags` を付けずに `site.yml` を実行したときも同じ）。
 
 #### 確認する
