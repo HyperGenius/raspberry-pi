@@ -32,7 +32,7 @@ Copy without checking EPGStation for an active recording. Cannot be combined wit
 .PARAMETER SleepAfter
 When the run ends, start the scheduled task \MyTasks\SleepAfterCopy (Sleep-Computer.ps1), which puts the PC back to sleep
 if the scheduled task woke it. Not done after a run skipped because of a recording (the task's retry still has to run),
-or with -WhatIf. Register that task first (see README).
+or with -WhatIf. Register that task first (see docs/guide/setup-windows.md).
 
 .PARAMETER EncodeAfter
 When the copy phase has finished (the run ended ok, failed or delete_stopped; not after a recording, a configuration, EPGStation
@@ -186,7 +186,7 @@ function Complete-Run([string]$reason, [int]$code) {
             Start-ScheduledTask -TaskPath '\MyTasks\' -TaskName 'SleepAfterCopy'
             Write-Log 'Started the SleepAfterCopy task'  # it logs its own progress ("sleep: ...")
         } catch {
-            Write-Log "Could not start the SleepAfterCopy task (register it first; see README): $($_.Exception.Message)" WARN
+            Write-Log "Could not start the SleepAfterCopy task (register it first; see docs/guide/setup-windows.md): $($_.Exception.Message)" WARN
         }
     }
     exit $code

@@ -321,12 +321,12 @@
       changed_when: false
       check_mode: false  # 読み取りのみ
 
-    # 登録はブラウザで行う（README）。登録するまでクライアントからは使えない
+    # 登録はブラウザで行う（docs/guide/tv.md）。登録するまでクライアントからは使えない
     - name: Warn if the server is not claimed
       ansible.builtin.debug:
         msg: >-
           [要確認] Plex のサーバーがまだアカウントに登録されていない。
-          ssh -L 32400:127.0.0.1:32400 で接続し、ブラウザで http://127.0.0.1:32400/web を開いて登録すること（README）
+          ssh -L 32400:127.0.0.1:32400 で接続し、ブラウザで http://127.0.0.1:32400/web を開いて登録すること（docs/guide/tv.md）
       when: not plex_identity.json.MediaContainer.claimed | default(false) | bool
 
 # ---- 視聴済みのファイルの削除（plex-cleanup）----

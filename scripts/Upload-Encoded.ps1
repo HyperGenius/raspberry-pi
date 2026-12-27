@@ -7,7 +7,7 @@ Walks ENCODE_OUTPUT_DIR and uploads every *.mp4 / *.mkv (UPLOAD_EXTENSIONS) to S
 directory layout. Meant to run after the encode has finished (Sleep-Computer.ps1 -UploadAfterEncode), so that the library
 on the Pi (which Plex serves) gets every encoded file without anyone thinking about it.
 
-The Pi deletes what has been watched (roles/plex_cleanup), so this script must never decide from the Pi's contents whether
+The Pi deletes what has been watched (plex-cleanup in roles/plex), so this script must never decide from the Pi's contents whether
 a file still has to go there. It keeps its own ledger instead: <data dir>\uploaded.txt holds "relative path|size" of every
 file that was uploaded and verified. A file in the ledger is never uploaded again, even if it is gone from the Pi. Delete a
 line to upload that file again.

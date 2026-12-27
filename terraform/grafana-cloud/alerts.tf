@@ -193,7 +193,7 @@ locals {
       threshold = var.article_summary_key_expiry_days
       for       = "0s"
       panel     = "container"
-      summary   = "{{ $labels.instance }} の記事の要約に使う Claude の API キーの期限まで {{ printf \"%.1f\" $values.A.Value }} 日（負なら期限切れ。しきい値: ${var.article_summary_key_expiry_days} 日未満）。README の「API キーの更新」に従って更新し、期限の日付も直す"
+      summary   = "{{ $labels.instance }} の記事の要約に使う Claude の API キーの期限まで {{ printf \"%.1f\" $values.A.Value }} 日（負なら期限切れ。しきい値: ${var.article_summary_key_expiry_days} 日未満）。docs/guide/rss.md の「API キーの更新」に従って更新し、期限の日付も直す"
     },
     {
       # 401。次の実行で成功するまで続く（1 日 1 回の実行）
@@ -203,7 +203,7 @@ locals {
       threshold = 0
       for       = var.article_summary_failed_for
       panel     = "container"
-      summary   = "{{ $labels.instance }} の記事の要約（article-summary）で、Claude の API キーが拒否された（401。期限切れか失効）。README の「API キーの更新」に従ってキーを更新する"
+      summary   = "{{ $labels.instance }} の記事の要約（article-summary）で、Claude の API キーが拒否された（401。期限切れか失効）。docs/guide/rss.md の「API キーの更新」に従ってキーを更新する"
     },
     {
       # 401 以外の失敗。401 は上のルールで通知するので、重複させない
