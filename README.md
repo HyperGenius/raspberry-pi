@@ -15,7 +15,7 @@ Raspberry Pi のプロビジョニング用 IaC（Ansible）と、監視（Grafa
 │       │   ├── all.yml
 │       │   └── raspberry_pi/
 │       │       └── main.yml
-│       ├── vault.yml         # 秘密情報（ansible-vault で暗号化、Git 管理外。prepare_sd.yml と site.yml の sftpgo・epgstation・freshrss・alloy だけが読み込む）
+│       ├── vault.yml         # 秘密情報（ansible-vault で暗号化、Git 管理外。prepare_sd.yml と site.yml の sftpgo・epgstation・freshrss・rss_embedding・alloy だけが読み込む）
 │       ├── vault.yml.example
 │       └── host_vars/        # ホスト固有の変数（1台 = 1ファイル）
 │           ├── rpi-01.yml
@@ -42,6 +42,7 @@ Raspberry Pi のプロビジョニング用 IaC（Ansible）と、監視（Grafa
 │   ├── epgstation/           # Mirakurun + EPGStation でテレビ番組を録画する（PX-S1UD、ハードウェアエンコード）
 │   ├── plex/                 # Plex Media Server で USB のディレクトリを LAN に配信する
 │   ├── freshrss/             # FreshRSS で RSS を集約し、記事を 👍 / 👎 で仕分ける
+│   ├── rss_embedding/        # FreshRSS の記事とラベルを取り出し、埋め込みを計算して貯める（スコアリングの土台）
 │   ├── alloy/                # Grafana Alloy でメトリクス（容量・温度・CPU・メモリ・サービスとコンテナの状態）を Grafana Cloud に送る
 │   ├── common/               # 全台共通の初期設定
 │   └── time_sync/            # 時刻の同期（systemd-timesyncd）と、起動時に録画系の unit を同期の後にする
@@ -887,6 +888,77 @@ sudo systemctl restart freshrss
 - LAN の外に公開しない（ルーターのポートを開けない）。HTTP なので、ほかで使っているパスワードを使わない
 - `docker volume rm freshrss_data` や `docker compose down -v` を実行しない（記事とラベルが消える）
 - バックアップを SFTPGo で公開する場所（`/mnt/share` など）に置かない（パスワードのハッシュを含む）
+
+## 記事の埋め込み（roles/rss_embedding）
+
+FreshRSS の記事とラベルを毎日取り出し、タイトルと本文の埋め込み（文の意味を表すベクトル）を計算して、FreshRSS とは別の DB に貯める。👍 / 👎 から個人用フィルタを作るための土台で、学習やスコアの計算はまだしない。`freshrss` グループのホストに適用する。
+
+| 構成 | 内容 |
+|---|---|
+| `/opt/rss-embedding/build/` | イメージのビルドに使うファイル。モデルもイメージに入れる |
+| `/etc/rss-embedding/api-password` | FreshRSS の API のパスワード（`root` の `0600`）。標準入力でコンテナに渡す |
+| `/etc/systemd/system/rss-embedding.{service,timer}` | 記事とラベルの取り込みと、埋め込みの計算（毎日） |
+| `/etc/systemd/system/rss-embedding-backup.service` | DB のバックアップ。`rss-embedding.service` が成功すると続けて動く。`RequiresMountsFor` で USB のマウントを待つ |
+| Docker の volume `rss_embedding_data` | DB（`rss.sqlite`）。SD カードの p3 |
+| `rss_embedding_backup_dir`（既定 `/mnt/data/rss-embedding-backup`） | バックアップ（`root` の `0700`） |
+
+| 変数 | 既定 | 内容 |
+|---|---|---|
+| `rss_embedding_model` / `rss_embedding_model_revision` / `rss_embedding_model_files` | [`intfloat/multilingual-e5-small`](https://huggingface.co/intfloat/multilingual-e5-small) の 8 bit 量子化版 | モデル（384 次元、日本語・英語に対応）。リビジョンとチェックサムで固定する |
+| `rss_embedding_base_image` | `python:3.13-slim-trixie@sha256:…` | ベースのイメージ |
+| `rss_embedding_schedule` | `*-*-* 05:20:00` | 実行する時刻（systemd の `OnCalendar`。5 分以内のランダムな遅れがある） |
+| `rss_embedding_threads` / `rss_embedding_cpu_shares` | `2` / `128` | 計算に使うスレッドの数と、CPU の配分の重み（録画・エンコードに譲る） |
+| `rss_embedding_memory_limit_mb` | `1024` | メモリの上限（MiB）。超えるとこの処理だけが失敗する |
+| `rss_embedding_backup_keep` | `14` | 残すバックアップの世代の数 |
+
+- FreshRSS からは API で読むだけで、何も書き込まない。毎回すべての記事を読み、新しいものと内容の変わったものだけを保存・計算する。途中で止まっても、次の実行で続きから計算する
+- ラベルは名前のまま保存するので、増やしても設定は要らない。付け替えと取り消しは次の実行で反映される。ただし、カテゴリと同じ名前のラベルは API で区別できないため失敗する
+- **FreshRSS から消えた記事は、ラベルごと DB に残る**（保持期間を過ぎたもの、フィードを解除したもの）
+- 本文がリンクだけの記事（Hacker News など）は「本文なし」（`body` が `NULL`）として、タイトルの埋め込みだけを計算する。モデルの上限（512 トークン）を超える本文は先頭だけを使い、`truncated` を `1` にする
+- モデルを変えると、すべての記事を計算し直す。前のモデルの埋め込みも `model` 列で区別して残る
+- メモリの上限は、プロセスの側（`RLIMIT_DATA`）でかける。Raspberry Pi OS は既定でメモリの cgroup が無効で、`docker run --memory` が効かないため
+- ONNX Runtime は既定で利用状況を Microsoft に送るので、止めている（`ORT_DISABLE_TELEMETRY`）
+- 単独で実行する場合は `--tags rss_embedding`。FreshRSS の API のパスワードを変えたときは、`freshrss` と一緒に実行する
+
+```sh
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags rss_embedding --ask-vault-pass
+
+# rpi-01 で実行。すぐに取り込む（初回はすべての記事を計算する）
+sudo systemctl start --no-block rss-embedding
+journalctl -fu rss-embedding
+```
+
+失敗しても Slack には通知されない。ときどき `systemctl status rss-embedding rss-embedding-backup` で結果を確かめる。
+
+#### DB の中身を見る
+
+```sh
+DB=/var/lib/docker/volumes/rss_embedding_data/_data/rss.sqlite
+sudo python3 -m sqlite3 $DB "SELECT label, COUNT(*) FROM labels GROUP BY label"
+sudo python3 -m sqlite3 $DB "SELECT feed_title, COUNT(*), SUM(body IS NULL) FROM articles GROUP BY feed_title"
+sudo python3 -m sqlite3 $DB "SELECT model, kind, COUNT(*), SUM(truncated) FROM embeddings GROUP BY model, kind"
+```
+
+`embeddings.vector` は float32（リトルエンディアン）× 384 で、長さは 1 に正規化してある（内積がコサイン類似度になる）。表の定義は `roles/rss_embedding/files/rss-embedding` を見る。
+
+#### 復元
+
+今の DB は、バックアップの時点の内容に置き換わる。その後の記事とラベルは、FreshRSS に残っていれば次の実行で入る。
+
+```sh
+# SD カードを作り直した場合は、先に Ansible（--tags freshrss,rss_embedding）を実行し、rss-embedding を一度動かして volume を作る
+sudo systemctl stop rss-embedding.timer rss-embedding.service
+D=/var/lib/docker/volumes/rss_embedding_data/_data
+sudo rm -f $D/rss.sqlite-journal
+sudo install -m 0644 /mnt/data/rss-embedding-backup/rss-embedding-<日時>.sqlite $D/rss.sqlite
+sudo systemctl start rss-embedding.timer
+sudo systemctl start --no-block rss-embedding
+```
+
+運用規約:
+
+- `docker volume rm rss_embedding_data` を実行しない（FreshRSS から消えた記事とラベルは、作り直せない）
+- 設定やスクリプトを変えるとイメージのタグが変わる。古いイメージは `docker image ls local/rss-embedding` で確かめ、`docker image rm` で消す
 
 ## 監視（roles/alloy）
 

@@ -1,0 +1,153 @@
+---
+# 実行順序: 設定の検証 → 実行前チェック → イメージのビルド → パスワード・バックアップの置き場所 → systemd ユニット。
+# freshrss role と同じ play で、その後に実行する（freshrss_user・freshrss_api_url・freshrss_api_password を使う）
+- name: Validate rss_embedding settings
+  ansible.builtin.assert:
+    that:
+      - freshrss_api_password | length >= 8
+      - freshrss_api_password is not search('[\r\n]')
+      - rss_embedding_base_image is search('@sha256:[0-9a-f]{64}$')
+      - rss_embedding_model_revision is match('^[0-9a-f]{40}$')
+      - rss_embedding_model_files | map(attribute='name') | list == ['model.onnx', 'tokenizer.json']
+      - rss_embedding_model_files | map(attribute='sha256') | reject('match', '^[0-9a-f]{64}$') | list | length == 0
+      - rss_embedding_cpu_shares | int >= 2
+      - rss_embedding_threads | int >= 1
+      - rss_embedding_memory_limit_mb | int >= 512
+      - rss_embedding_backup_dir is match('^/[^\s,%$]+[^/\s,%$]$')
+      - rss_embedding_backup_keep | int >= 1
+    fail_msg: >-
+      ベースのイメージはダイジェスト、モデルはリビジョン（40 桁）と sha256 で固定し、rss_embedding_model_files は model.onnx、tokenizer.json の順に書くこと。
+      rss_embedding_cpu_shares は 2 以上、rss_embedding_threads は 1 以上、rss_embedding_memory_limit_mb は 512 以上、
+      rss_embedding_backup_dir は絶対パス（末尾の / なし）、rss_embedding_backup_keep は 1 以上にすること。
+      FreshRSS の API のパスワードは vault の vault_freshrss_api_password（8 文字以上）
+    quiet: true
+
+# ---- 実行前チェック（何も変更する前に確認する）----
+- name: Check that docker is available
+  ansible.builtin.command: docker version
+  register: rss_embedding_docker_version
+  changed_when: false
+  failed_when: false
+  check_mode: false  # 読み取りのみ
+
+- name: Fail unless docker is available
+  ansible.builtin.assert:
+    that: rss_embedding_docker_version.rc == 0
+    fail_msg: docker が使えない。先に docker role（--tags docker）を実行すること
+    quiet: true
+
+# USB がマウントされていなければ、パスは SD カード（/）上になる
+- name: Find the filesystem under {{ rss_embedding_backup_dir }}
+  ansible.builtin.command: findmnt -n -o TARGET,FSTYPE --target {{ rss_embedding_backup_dir | dirname }}
+  register: rss_embedding_findmnt
+  changed_when: false
+  failed_when: false
+  check_mode: false  # 読み取りのみ
+
+- name: Fail unless the backup directory is on a USB ext4 volume
+  ansible.builtin.assert:
+    that:
+      - rss_embedding_findmnt.rc == 0
+      - rss_embedding_findmnt.stdout.split() | first != '/'
+      - rss_embedding_findmnt.stdout.split() | last == 'ext4'
+    fail_msg: >-
+      {{ rss_embedding_backup_dir }} が USB の ext4 上にない（{{ rss_embedding_findmnt.stdout | regex_replace('\s+', ' ') }}）。
+      USB がマウントされているか確認すること（--tags usb_storage）
+    quiet: true
+
+- name: Check the rss_embedding_schedule
+  ansible.builtin.command:
+    argv: [systemd-analyze, calendar, "{{ rss_embedding_schedule }}"]
+  changed_when: false
+  check_mode: false  # 読み取りのみ
+
+# ---- イメージ（モデルとライブラリを入れて、Pi 上でビルドする）----
+- name: Create {{ rss_embedding_build_dir }}
+  ansible.builtin.file:
+    path: "{{ rss_embedding_build_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the Dockerfile
+  ansible.builtin.template:
+    src: Dockerfile.j2
+    dest: "{{ rss_embedding_build_dir }}/Dockerfile"
+    mode: "0644"
+
+- name: Copy the files for the image
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ rss_embedding_build_dir }}/{{ item }}"
+    mode: "0644"
+  loop: [requirements.txt, rss-embedding]
+
+- name: Check whether {{ rss_embedding_image }} is present
+  ansible.builtin.command:
+    argv: [docker, image, inspect, "--format={{ '{{.Id}}' }}", "{{ rss_embedding_image }}"]
+  register: rss_embedding_image_inspect
+  changed_when: false
+  failed_when: false
+  check_mode: false  # 読み取りのみ
+
+# 初回はモデルとライブラリのダウンロードに数分かかる。古いタグのイメージは残る（README を参照）
+- name: Build {{ rss_embedding_image }}
+  ansible.builtin.command:
+    argv: [docker, build, --quiet, --tag, "{{ rss_embedding_image }}", "{{ rss_embedding_build_dir }}"]
+  when: rss_embedding_image_inspect.rc != 0
+  changed_when: true
+
+# ---- パスワードとバックアップの置き場所 ----
+- name: Create {{ rss_embedding_password_file | dirname }}
+  ansible.builtin.file:
+    path: "{{ rss_embedding_password_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Write the API password
+  ansible.builtin.copy:
+    content: "{{ freshrss_api_password }}\n"
+    dest: "{{ rss_embedding_password_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Create {{ rss_embedding_backup_dir }}
+  ansible.builtin.file:
+    path: "{{ rss_embedding_backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# ---- systemd ユニット ----
+- name: Check whether rss-embedding.timer is installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/rss-embedding.timer
+  register: rss_embedding_timer_stat
+
+- name: Install the systemd units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    mode: "0644"
+  loop: "{{ rss_embedding_units }}"
+  register: rss_embedding_unit_files
+
+# timer を有効にする前に、unit の変更を反映する（handler だとプレイの最後になる）
+- name: Reload systemd for rss-embedding
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: rss_embedding_unit_files is changed and not ansible_check_mode
+
+# --check で初めて導入する場合は、ユニットがまだないので起動しない
+- name: Enable rss-embedding.timer
+  ansible.builtin.systemd_service:
+    name: rss-embedding.timer
+    enabled: true
+    state: started
+  when: not ansible_check_mode or rss_embedding_timer_stat.stat.exists

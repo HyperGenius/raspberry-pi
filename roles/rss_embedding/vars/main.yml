@@ -1,0 +1,24 @@
+---
+rss_embedding_dir: /opt/rss-embedding
+rss_embedding_build_dir: "{{ rss_embedding_dir }}/build"
+# FreshRSS の API のパスワード（root だけが読める）。systemd が標準入力でコンテナに渡す
+rss_embedding_password_file: /etc/rss-embedding/api-password
+
+# DB を置く Docker の volume（SD カードの p3）。ファイルは rss.sqlite
+rss_embedding_volume: rss_embedding_data
+
+# イメージ（Pi 上でビルドする）。中身が変わるとタグが変わり、ビルドし直す
+rss_embedding_image: >-
+  local/rss-embedding:{{
+    ((lookup('ansible.builtin.template', 'Dockerfile.j2') ~ lookup('ansible.builtin.file', 'requirements.txt')
+      ~ lookup('ansible.builtin.file', 'rss-embedding')) | hash('sha1'))[:12]
+  }}
+
+# 2 つの unit に共通のコンテナの設定。書き込めるのは volume（と /tmp）だけ。標準出力は journald が受け取るので、Docker のログには残さない
+rss_embedding_docker_run: >-
+  /usr/bin/docker run --rm --init --pull never --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges
+  --log-driver none --oom-score-adj 1000 --cpu-shares {{ rss_embedding_cpu_shares }}
+  --env TZ={{ timezone | default('Asia/Tokyo') }}
+  --mount type=volume,src={{ rss_embedding_volume }},dst=/data
+
+rss_embedding_units: [rss-embedding-backup.service, rss-embedding.service, rss-embedding.timer]
