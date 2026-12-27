@@ -1,0 +1,34 @@
+# {{ ansible_managed }}
+# 🤔 を付けた記事の全文を取得し、LLM で要約する（article-summary.timer が起動する）
+[Unit]
+Description=Summarize the held FreshRSS articles
+Wants=network-online.target
+Requires=docker.service
+# 同時に起動したときは、ラベルの取り込みとバックアップが終わるのを待つ
+After=docker.service network-online.target rss-embedding.service rss-embedding-backup.service
+
+[Service]
+Type=oneshot
+# API キーは標準入力で渡す（引数・環境変数に残さない）
+StandardInput=file:{{ article_summary_api_key_file }}
+StandardOutput=journal
+# 書き込めるのは DB の volume と、要約の置き場所（と /tmp）だけ
+ExecStart=/usr/bin/docker run --rm --init --interactive --pull never --name article-summary --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges --log-driver none --oom-score-adj 1000 \
+  --cpu-shares {{ article_summary_cpu_shares }} \
+  --mount type=volume,src={{ rss_embedding_volume }},dst=/data \
+  --mount type=bind,src={{ freshrss_summaries_dir }},dst=/output \
+  {{ article_summary_image }} \
+  --hold-label {{ article_summary_hold_label }}{% for label in article_summary_decided_labels %} --decided-label {{ label }}{% endfor %} \
+  --model {{ article_summary_model }} --input-price {{ article_summary_input_price }} --output-price {{ article_summary_output_price }} \
+  --monthly-budget {{ article_summary_monthly_budget_usd }} --max-articles {{ article_summary_max_articles }} \
+  --feed-min-chars {{ article_summary_feed_min_chars }} --max-chars {{ article_summary_max_chars }} \
+  --memory-limit-mb {{ article_summary_memory_limit_mb }}
+# 失敗・タイムアウトでも、結果とキーの期限をメトリクスに書く（Terraform のアラートが使う）
+ExecStopPost={{ article_summary_metrics_script }} --output {{ article_summary_metrics_file }}{{ ' --key-expires-on ' ~ article_summary_api_key_expires_on if article_summary_api_key_expires_on | string | length > 0 else '' }}
+# メトリクスのディレクトリ（tmpfs）。compose-metrics.service（roles/alloy）と同じものを、消さずに共有する
+RuntimeDirectory={{ article_summary_metrics_file | dirname | basename }}
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+# 途中で止めても、次の実行で残りを処理する
+TimeoutStartSec=2h

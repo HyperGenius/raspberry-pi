@@ -1,0 +1,103 @@
+---
+# 視聴済みのファイルの削除（plex-cleanup と systemd の service / timer）。main.yml の最後に実行する
+- name: Validate plex_cleanup settings
+  ansible.builtin.assert:
+    that:
+      - plex_cleanup_enabled | bool is boolean
+      - plex_cleanup_dry_run | bool is boolean
+      - plex_cleanup_grace_days | float >= 0
+      - plex_cleanup_max_deletes | int >= 1
+      - plex_cleanup_schedule | length > 0
+    fail_msg: >-
+      plex_cleanup_grace_days は 0 以上、plex_cleanup_max_deletes は 1 以上、plex_cleanup_schedule は systemd の OnCalendar の書式にすること
+    quiet: true
+
+- name: Check whether plex-cleanup.timer is installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/plex-cleanup.timer
+  register: plex_cleanup_timer_stat
+
+- name: Install plex-cleanup
+  when: plex_cleanup_enabled | bool
+  block:
+    - name: Check the plex_cleanup_schedule
+      ansible.builtin.command: systemd-analyze calendar "{{ plex_cleanup_schedule }}"
+      changed_when: false
+      check_mode: false  # 読み取りのみ
+
+    - name: Create {{ plex_cleanup_script | dirname }}
+      ansible.builtin.file:
+        path: "{{ plex_cleanup_script | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Install the plex-cleanup script
+      ansible.builtin.copy:
+        src: plex-cleanup
+        dest: "{{ plex_cleanup_script }}"
+        mode: "0755"
+
+    - name: Install plex-cleanup.service and plex-cleanup.timer
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: /etc/systemd/system/{{ item }}
+        mode: "0644"
+      loop: "{{ plex_cleanup_units }}"
+      register: plex_cleanup_unit_files
+
+    # timer を有効にする前に、unit の変更を反映する（handler だとプレイの最後になる）
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: plex_cleanup_unit_files is changed and not ansible_check_mode
+
+    # --check で初めて導入する場合は、ユニットがまだないので起動しない
+    - name: Enable plex-cleanup.timer
+      ansible.builtin.systemd_service:
+        name: plex-cleanup.timer
+        enabled: true
+        state: started
+      when: not ansible_check_mode or plex_cleanup_timer_stat.stat.exists
+
+    # 何も削除せず（--dry-run）、Plex の API を読めること・消す予定のものを確かめる。メトリクスは書かない。
+    # --check で変更する予定の場合は、まだ反映されていないので確かめない
+    - name: Check that plex-cleanup can read the Plex API (dry run)
+      ansible.builtin.command:
+        argv:
+          - "{{ plex_cleanup_script }}"
+          - --dry-run
+          - --plex-url={{ plex_api_url }}
+          - --preferences-file={{ plex_preferences_file }}
+          - --grace-days={{ plex_cleanup_grace_days }}
+          - --max-deletes={{ plex_cleanup_max_deletes }}
+          - --map={{ item }}
+      loop: "{{ plex_cleanup_maps }}"
+      register: plex_cleanup_dry_run_result
+      changed_when: false
+      check_mode: false  # 何も削除しない
+      when: not ansible_check_mode
+
+    - name: Show what plex-cleanup would delete
+      ansible.builtin.debug:
+        msg: "{{ item.stdout_lines }}"
+      loop: "{{ plex_cleanup_dry_run_result.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item | default('') }}"
+      when: not ansible_check_mode
+
+- name: Remove plex-cleanup
+  when: not (plex_cleanup_enabled | bool)
+  block:
+    - name: Stop plex-cleanup.timer
+      ansible.builtin.systemd_service:
+        name: plex-cleanup.timer
+        state: stopped
+        enabled: false
+      when: plex_cleanup_timer_stat.stat.exists
+
+    - name: Remove the plex-cleanup files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ plex_cleanup_units | map('regex_replace', '^', '/etc/systemd/system/') | list + [plex_cleanup_script] }}"
+      notify: Reload systemd

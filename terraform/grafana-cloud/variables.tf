@@ -78,6 +78,20 @@ variable "disk_free_percent" {
   }
 }
 
+variable "disk_free_gib_overrides" {
+  description = "マウント先ごとの空き容量（GiB）のしきい値。これを下回ったら、disk_free_percent のルールとは別に早めに通知する。既定の /mnt/data は録画の置き場所（約 20GB/日。PC が回収しないと、約 1.5 日分で埋まる前に気づく）"
+  type        = map(number)
+  default     = { "/mnt/data" = 30 }
+
+  validation {
+    condition = alltrue([
+      for mount, gib in var.disk_free_gib_overrides :
+      can(regex("^/[A-Za-z0-9_./-]*$", mount)) && gib > 0
+    ])
+    error_message = "disk_free_gib_overrides のキーは / で始まるマウント先（英数字・_ . / -）、値は 0 より大きくすること。"
+  }
+}
+
 variable "disk_free_for" {
   description = "空き容量がしきい値を下回った状態がこの時間続いたら通知する"
   type        = string
@@ -147,5 +161,212 @@ variable "undervoltage_for" {
   validation {
     condition     = can(regex("^[0-9]+[smh]$", var.undervoltage_for))
     error_message = "undervoltage_for は数字 + s / m / h にすること（例: 5m）。"
+  }
+}
+
+# ---- マウント・サービス・コンテナ ----
+variable "mount_points" {
+  description = "マウントされているべきマウント先（ホストごと。roles/alloy の alloy_filesystem_mount_points と host_vars の usb_storage_devices にそろえる）"
+  type        = map(list(string))
+  default = {
+    "rpi-01" = ["/", "/var/lib/docker", "/mnt/data", "/mnt/share"]
+  }
+
+  validation {
+    condition = (
+      length(flatten(values(var.mount_points))) > 0 &&
+      alltrue([for h in keys(var.mount_points) : contains(var.instances, h)]) &&
+      alltrue([for m in flatten(values(var.mount_points)) : can(regex("^/([A-Za-z0-9._/-]*[A-Za-z0-9._-])?$", m))])
+    )
+    error_message = "mount_points は instances のホストをキーにし、絶対パス（末尾の / なし）を 1 つ以上にすること。"
+  }
+}
+
+variable "mount_missing_for" {
+  description = "マウントされているべきマウント先のメトリクスがこの時間届かなかったら通知する（USB の切断・アンマウント）"
+  type        = string
+  default     = "5m"
+
+  validation {
+    condition     = can(regex("^[0-9]+[mh]$", var.mount_missing_for))
+    error_message = "mount_missing_for は数字 + m / h にすること（例: 5m）。"
+  }
+}
+
+variable "readonly_for" {
+  description = "マウント先が読み取り専用になった状態がこの時間続いたら通知する（0s なら 1 回でも検知したら通知する）"
+  type        = string
+  default     = "0s"
+
+  validation {
+    condition     = can(regex("^[0-9]+[smh]$", var.readonly_for))
+    error_message = "readonly_for は数字 + s / m / h にすること（例: 0s）。"
+  }
+}
+
+variable "service_down_for" {
+  description = "docker compose を起動する unit が inactive / failed の状態がこの時間続いたら通知する（起動中の activating は含めない）"
+  type        = string
+  default     = "5m"
+
+  validation {
+    condition     = can(regex("^[0-9]+[smh]$", var.service_down_for))
+    error_message = "service_down_for は数字 + s / m / h にすること（例: 5m）。"
+  }
+}
+
+variable "container_down_for" {
+  description = "unit が active なのにコンテナが動いていない状態がこの時間続いたら通知する"
+  type        = string
+  default     = "5m"
+
+  validation {
+    condition     = can(regex("^[0-9]+[smh]$", var.container_down_for))
+    error_message = "container_down_for は数字 + s / m / h にすること（例: 5m）。"
+  }
+}
+
+variable "container_unhealthy_for" {
+  description = "コンテナのヘルスチェックが unhealthy の状態がこの時間続いたら通知する"
+  type        = string
+  default     = "5m"
+
+  validation {
+    condition     = can(regex("^[0-9]+[smh]$", var.container_unhealthy_for))
+    error_message = "container_unhealthy_for は数字 + s / m / h にすること（例: 5m）。"
+  }
+}
+
+variable "container_restarts" {
+  description = "コンテナが container_restarts_window の間にこの回数を超えて再起動したら通知する（restart ポリシーによる再起動）"
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.container_restarts >= 0
+    error_message = "container_restarts は 0 以上にすること。"
+  }
+}
+
+variable "container_restarts_window" {
+  description = "コンテナの再起動を数える期間"
+  type        = string
+  default     = "15m"
+
+  validation {
+    condition     = can(regex("^[0-9]+[mh]$", var.container_restarts_window))
+    error_message = "container_restarts_window は数字 + m / h にすること（例: 15m）。"
+  }
+}
+
+variable "container_metrics_stale_for" {
+  description = "コンテナの状態（compose-metrics.timer が書き出すファイル）がこの時間更新されなかったら通知する"
+  type        = string
+  default     = "5m"
+
+  # Pi が止まったときに「メトリクスが届かない」と重複しないよう、4 分以上にする（alerts.tf の container_metrics_stale_expr）
+  validation {
+    condition = (
+      can(regex("^[0-9]+[mh]$", var.container_metrics_stale_for)) &&
+      try(tonumber(regex("^[0-9]+", var.container_metrics_stale_for)) * (endswith(var.container_metrics_stale_for, "h") ? 3600 : 60) >= 240, false)
+    )
+    error_message = "container_metrics_stale_for は数字 + m / h で、4 分以上にすること（例: 5m）。"
+  }
+}
+
+# ---- Copy-Recordings（Windows。scripts/Copy-Recordings.ps1 が書き出す copy_recordings_*）----
+variable "copy_recordings_job" {
+  description = "Copy-Recordings のメトリクスの job ラベル（windows/alloy/config.alloy.tmpl）"
+  type        = string
+  default     = "copy-recordings"
+}
+
+variable "copy_recordings_no_run_for" {
+  description = "Copy-Recordings が終わってからこの時間経っても次の実行がなければ通知する（1 日 1 回の実行なら 26h）"
+  type        = string
+  default     = "26h"
+
+  validation {
+    condition     = can(regex("^[0-9]+[mh]$", var.copy_recordings_no_run_for))
+    error_message = "copy_recordings_no_run_for は数字 + m / h にすること（例: 26h）。"
+  }
+}
+
+variable "copy_recordings_no_success_for" {
+  description = "Copy-Recordings の成功（終了コード 0）がこの時間ない場合に通知する（実行はされている場合。成功したことがない場合を含む）"
+  type        = string
+  default     = "48h"
+
+  validation {
+    condition     = can(regex("^[0-9]+[mh]$", var.copy_recordings_no_success_for))
+    error_message = "copy_recordings_no_success_for は数字 + m / h にすること（例: 48h）。"
+  }
+}
+
+variable "copy_recordings_failed_for" {
+  description = "Copy-Recordings が失敗（auth / config / epgstation / failed / delete_stopped）で終わった状態がこの時間続いたら通知する（タスクスケジューラの再試行で成功すれば解決する）"
+  type        = string
+  default     = "30m"
+
+  validation {
+    condition     = can(regex("^[0-9]+[smh]$", var.copy_recordings_failed_for))
+    error_message = "copy_recordings_failed_for は数字 + s / m / h にすること（例: 30m）。"
+  }
+}
+
+# ---- Plex の視聴済みの削除（roles/plex の plex-cleanup が書き出す plex_cleanup_*）----
+variable "plex_cleanup_no_run_for" {
+  description = "plex-cleanup（毎日 1 回）の最後の実行からこの時間経っても次の実行がなければ通知する"
+  type        = string
+  default     = "30h"
+
+  validation {
+    condition     = can(regex("^[0-9]+[mh]$", var.plex_cleanup_no_run_for))
+    error_message = "plex_cleanup_no_run_for は数字 + m / h にすること（例: 30h）。"
+  }
+}
+
+variable "plex_cleanup_failed_for" {
+  description = "plex-cleanup の最後の実行が失敗（Plex の API を読めない・削除できない）の状態がこの時間続いたら通知する"
+  type        = string
+  default     = "5m"
+
+  validation {
+    condition     = can(regex("^[0-9]+[smh]$", var.plex_cleanup_failed_for))
+    error_message = "plex_cleanup_failed_for は数字 + s / m / h にすること（例: 5m）。"
+  }
+}
+
+# ---- 記事の要約（roles/article_summary の article-summary-metrics が書き出す article_summary_*）----
+variable "article_summary_key_expiry_days" {
+  description = "Claude の API キーの期限（article_summary_api_key_expires_on）までの日数がこの値を下回ったら通知する"
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = var.article_summary_key_expiry_days > 0
+    error_message = "article_summary_key_expiry_days は 0 より大きくすること。"
+  }
+}
+
+variable "article_summary_failed_for" {
+  description = "article-summary の最後の実行が失敗（API キーの拒否を含む）の状態がこの時間続いたら通知する"
+  type        = string
+  default     = "5m"
+
+  validation {
+    condition     = can(regex("^[0-9]+[smh]$", var.article_summary_failed_for))
+    error_message = "article_summary_failed_for は数字 + s / m / h にすること（例: 5m）。"
+  }
+}
+
+variable "article_summary_no_run_for" {
+  description = "article-summary（毎日 1 回）の最後の実行からこの時間経っても次の実行がなければ通知する"
+  type        = string
+  default     = "30h"
+
+  validation {
+    condition     = can(regex("^[0-9]+[mh]$", var.article_summary_no_run_for))
+    error_message = "article_summary_no_run_for は数字 + m / h にすること（例: 30h）。"
   }
 }

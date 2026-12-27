@@ -1,0 +1,163 @@
+---
+# 実行順序: 設定の検証 → 実行前チェック → イメージのビルド → API キー → メトリクスのスクリプト → systemd ユニット。
+# freshrss・rss_embedding role と同じ play で、その後に実行する（freshrss_summaries_dir・rss_embedding_volume を使う）
+- name: Check that the API key is set
+  ansible.builtin.assert:
+    that:
+      - article_summary_api_key | default('') is match('^sk-ant-\S+$')
+    fail_msg: Claude の API キーがない。vault に vault_anthropic_api_key を追加すること（項目は vault.yml.example を参照）
+    quiet: true
+
+# to_datetime は、2027-02-30 のような存在しない日付で失敗する
+- name: Validate article_summary_api_key_expires_on
+  ansible.builtin.assert:
+    that:
+      - article_summary_api_key_expires_on | string is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+      - (article_summary_api_key_expires_on | string | to_datetime('%Y-%m-%d')).year >= 2026
+    fail_msg: article_summary_api_key_expires_on は YYYY-MM-DD の日付（期限のないキーなら空）にすること
+    quiet: true
+  when: article_summary_api_key_expires_on | string | length > 0
+
+- name: Validate article_summary settings
+  ansible.builtin.assert:
+    that:
+      - article_summary_base_image is search('@sha256:[0-9a-f]{64}$')
+      - article_summary_model is match('^claude-[a-z0-9-]+$')
+      - article_summary_input_price | float > 0
+      - article_summary_output_price | float > 0
+      - article_summary_monthly_budget_usd | float > 0
+      - article_summary_max_articles | int >= 1
+      - article_summary_feed_min_chars | int >= 200
+      - article_summary_max_chars | int >= article_summary_feed_min_chars | int
+      - article_summary_max_chars | int <= 50000
+      - article_summary_decided_labels | length > 0
+      - article_summary_hold_label not in article_summary_decided_labels
+      - ([article_summary_hold_label] + article_summary_decided_labels) | difference(freshrss_labels) | length == 0
+      - ([article_summary_hold_label] + article_summary_decided_labels) | reject('match', '^[^\s%$\\''"]+$') | list | length == 0
+      - article_summary_cpu_shares | int >= 2
+      - article_summary_memory_limit_mb | int >= 256
+    fail_msg: >-
+      料金・上限は 0 より大きくすること。article_summary_feed_min_chars は 200 以上、article_summary_max_chars はそれ以上で 50000 以下
+      （Haiku 5.5 は 10 万トークンを超えると料金が上がる）。ラベルは freshrss_labels にあるものを使い、要約するラベルと判定済みのラベルを分けること。
+      article_summary_cpu_shares は 2 以上、article_summary_memory_limit_mb は 256 以上にすること
+    quiet: true
+
+# ---- 実行前チェック（何も変更する前に確認する）----
+# DB がなければ、記事もラベルもない（volume は rss-embedding の最初の実行で作られる）
+- name: Check that the rss_embedding volume exists
+  ansible.builtin.command:
+    argv: [docker, volume, inspect, "{{ rss_embedding_volume }}"]
+  register: article_summary_volume
+  changed_when: false
+  failed_when: false
+  check_mode: false  # 読み取りのみ
+
+- name: Fail unless the rss_embedding volume exists
+  ansible.builtin.assert:
+    that: article_summary_volume.rc == 0
+    fail_msg: >-
+      docker が使えないか、volume {{ rss_embedding_volume }} がない。先に --tags freshrss,rss_embedding を実行し、
+      rss-embedding を一度動かすこと（sudo systemctl start rss-embedding）
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Check the article_summary_schedule
+  ansible.builtin.command:
+    argv: [systemd-analyze, calendar, "{{ article_summary_schedule }}"]
+  changed_when: false
+  check_mode: false  # 読み取りのみ
+
+# ---- イメージ（Pi 上でビルドする）----
+- name: Create {{ article_summary_build_dir }}
+  ansible.builtin.file:
+    path: "{{ article_summary_build_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the Dockerfile
+  ansible.builtin.template:
+    src: Dockerfile.j2
+    dest: "{{ article_summary_build_dir }}/Dockerfile"
+    mode: "0644"
+
+- name: Copy the files for the image
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ article_summary_build_dir }}/{{ item }}"
+    mode: "0644"
+  loop: [requirements.txt, article-summary]
+
+- name: Check whether {{ article_summary_image }} is present
+  ansible.builtin.command:
+    argv: [docker, image, inspect, "--format={{ '{{.Id}}' }}", "{{ article_summary_image }}"]
+  register: article_summary_image_inspect
+  changed_when: false
+  failed_when: false
+  check_mode: false  # 読み取りのみ
+
+- name: Build {{ article_summary_image }}
+  ansible.builtin.command:
+    argv: [docker, build, --quiet, --tag, "{{ article_summary_image }}", "{{ article_summary_build_dir }}"]
+  when: article_summary_image_inspect.rc != 0
+  changed_when: true
+
+# ---- API キー ----
+- name: Create {{ article_summary_api_key_file | dirname }}
+  ansible.builtin.file:
+    path: "{{ article_summary_api_key_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Write the API key
+  ansible.builtin.copy:
+    content: "{{ article_summary_api_key }}\n"
+    dest: "{{ article_summary_api_key_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+# ---- メトリクス ----
+- name: Create {{ article_summary_metrics_script | dirname }}
+  ansible.builtin.file:
+    path: "{{ article_summary_metrics_script | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: Install the article-summary-metrics script
+  ansible.builtin.copy:
+    src: article-summary-metrics
+    dest: "{{ article_summary_metrics_script }}"
+    mode: "0755"
+
+# ---- systemd ユニット ----
+- name: Check whether article-summary.timer is installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/article-summary.timer
+  register: article_summary_timer_stat
+
+- name: Install the systemd units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    mode: "0644"
+  loop: "{{ article_summary_units }}"
+  register: article_summary_unit_files
+
+# timer を有効にする前に、unit の変更を反映する（handler だとプレイの最後になる）
+- name: Reload systemd for article-summary
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: article_summary_unit_files is changed and not ansible_check_mode
+
+# --check で初めて導入する場合は、ユニットがまだないので起動しない
+- name: Enable article-summary.timer
+  ansible.builtin.systemd_service:
+    name: article-summary.timer
+    enabled: true
+    state: started
+  when: not ansible_check_mode or article_summary_timer_stat.stat.exists

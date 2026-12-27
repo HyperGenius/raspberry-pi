@@ -9,6 +9,14 @@ plex_data_subdirs: [config, transcode]
 # Plex のサーバー設定（コンテナの /config の下）。サーバーのトークン（PlexOnlineToken）を読む
 plex_preferences_file: "{{ plex_data_dir }}/config/Library/Application Support/Plex Media Server/Preferences.xml"
 
+# 視聴済みの削除（roles/plex/files/plex-cleanup）。メトリクスは Alloy の textfile コレクタが読むディレクトリ
+# （roles/alloy の alloy_compose_metrics_dir。tmpfs）に書く。Alloy の変数とは独立なので、そちらを変えたらここも合わせる
+plex_cleanup_script: /usr/local/libexec/plex-cleanup
+plex_cleanup_metrics_file: /run/compose-metrics/plex_cleanup.prom
+plex_cleanup_units: [plex-cleanup.service, plex-cleanup.timer]
+# コンテナ内のパス=ホストのパス（plex-cleanup の --map）
+plex_cleanup_maps: "{{ plex_media_dirs | map(attribute='name') | map('regex_replace', '^', '/data/') | zip(plex_media_dirs | map(attribute='source')) | map('join', '=') | list }}"
+
 # Plex の API（network_mode: host なのでホストの 127.0.0.1 で受ける）
 plex_api_url: http://127.0.0.1:32400
 

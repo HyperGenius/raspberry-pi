@@ -1,0 +1,49 @@
+---
+# データのバックアップ（freshrss-backup と systemd の service / timer）。main.yml の最後に実行する
+- name: Check whether freshrss-backup.timer is installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/freshrss-backup.timer
+  register: freshrss_backup_timer_stat
+
+# パスワードのハッシュを含むので、root だけが読めるようにする
+- name: Create {{ freshrss_backup_dir }}
+  ansible.builtin.file:
+    path: "{{ freshrss_backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Create {{ freshrss_backup_script | dirname }}
+  ansible.builtin.file:
+    path: "{{ freshrss_backup_script | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: Install the freshrss-backup script
+  ansible.builtin.copy:
+    src: freshrss-backup
+    dest: "{{ freshrss_backup_script }}"
+    mode: "0755"
+
+- name: Install freshrss-backup.service and freshrss-backup.timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    mode: "0644"
+  loop: "{{ freshrss_backup_units }}"
+  register: freshrss_backup_unit_files
+
+# timer を有効にする前に、unit の変更を反映する（handler だとプレイの最後になる）
+- name: Reload systemd for freshrss-backup
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: freshrss_backup_unit_files is changed and not ansible_check_mode
+
+# --check で初めて導入する場合は、ユニットがまだないので起動しない
+- name: Enable freshrss-backup.timer
+  ansible.builtin.systemd_service:
+    name: freshrss-backup.timer
+    enabled: true
+    state: started
+  when: not ansible_check_mode or freshrss_backup_timer_stat.stat.exists

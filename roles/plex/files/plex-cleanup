@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Plex で視聴済みのファイルを、一定期間後にライブラリから削除する（roles/plex）。
+
+Plex の API でライブラリの項目を読み、viewCount が 1 以上で、最後に見てから --grace-days 日経ったものの
+ファイルを削除する。Plex のライブラリは読み取り専用でマウントしているため、Plex からは消せない。
+このスクリプトがホスト側で消す（PC にマスターがあるので、Pi 側の削除で失うものはない）。
+
+安全装置:
+  - ファイルのパスを --map の「コンテナ内のパス=ホストのパス」でホストのパスに直し、ライブラリのディレクトリの中の
+    通常のファイルだけを消す（realpath で確かめる。シンボリックリンクと .. は拒否する）
+  - 1 回に消すのは --max-deletes 件まで（残りは次の実行に回す）
+  - Plex の API が読めない・エラーのときは何も消さない
+  - --dry-run では消さずに、消すものを表示する
+  - 空になったディレクトリは消す（ライブラリのディレクトリ自体は残す）
+アカウントは 1 つの前提（Plex のオーナーの viewCount で判定する）。
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+PAGE_SIZE = 200
+
+
+def log(message):
+    print(message, flush=True)
+
+
+def read_token(preferences_file):
+    """Preferences.xml のサーバーのトークン。未登録のサーバー（またはファイルなし）は空（127.0.0.1 からはトークンなしで使える）。"""
+    try:
+        with open(preferences_file, encoding="utf-8") as f:
+            match = re.search(r'PlexOnlineToken="([^"]+)"', f.read())
+    except OSError:
+        return ""
+    return match.group(1) if match else ""
+
+
+def api_get(base_url, path, token, params=None):
+    query = urllib.parse.urlencode(params or {})
+    url = f"{base_url}{path}" + (f"?{query}" if query else "")
+    request = urllib.request.Request(url, headers={"Accept": "application/json"})
+    if token:
+        request.add_header("X-Plex-Token", token)
+    with urllib.request.urlopen(request, timeout=60) as response:
+        body = response.read()
+    return json.loads(body) if body else {}
+
+
+def parse_maps(values):
+    """「コンテナ内のパス=ホストのパス」を (container, host) のリストにする。"""
+    maps = []
+    for value in values:
+        container, sep, host = value.partition("=")
+        if not sep or not container.startswith("/") or not os.path.isabs(host):
+            raise SystemExit(f"--map は /container/path=/host/path の形にすること: {value}")
+        maps.append((container.rstrip("/"), host.rstrip("/")))
+    return maps
+
+
+def watched_items(base_url, token, maps):
+    """マップのディレクトリにあるライブラリの、視聴済みの (section, title, viewed_at, container_file) を返す。"""
+    sections = api_get(base_url, "/library/sections", token)["MediaContainer"].get("Directory", [])
+    found = []
+    for section in sections:
+        locations = [loc["path"].rstrip("/") for loc in section.get("Location", [])]
+        if not any(loc == c or loc.startswith(c + "/") for loc in locations for c, _ in maps):
+            continue  # マップにないライブラリは触らない
+        params = {"type": 4} if section.get("type") == "show" else {}  # テレビ番組はエピソードを読む
+        start = 0
+        while True:
+            container = api_get(
+                base_url,
+                f"/library/sections/{section['key']}/all",
+                token,
+                {**params, "X-Plex-Container-Start": start, "X-Plex-Container-Size": PAGE_SIZE},
+            )["MediaContainer"]
+            items = container.get("Metadata", [])
+            for item in items:
+                if int(item.get("viewCount", 0)) < 1:
+                    continue
+                viewed_at = item.get("lastViewedAt")
+                if viewed_at is None:
+                    log(f"WARN lastViewedAt がないので判定しない: {item.get('title')}")
+                    continue
+                for media in item.get("Media", []):
+                    for part in media.get("Part", []):
+                        if part.get("file"):
+                            found.append((section["key"], item.get("title", ""), int(viewed_at), part["file"]))
+            start += len(items)
+            if not items or start >= int(container.get("totalSize", container.get("size", 0))):
+                break
+    return found
+
+
+def to_host_path(container_file, maps):
+    """(ライブラリのホストのディレクトリ, ホストのファイルのパス)。マップにない・危ないパスは None。"""
+    for container, host in maps:
+        if container_file.startswith(container + "/"):
+            parts = container_file[len(container) + 1:].split("/")
+            if any(p in ("", ".", "..") for p in parts):
+                return None
+            return host, os.path.join(host, *parts)
+    return None
+
+
+def is_safe_file(root, path):
+    """ライブラリのディレクトリの中の通常のファイル（シンボリックリンクでない）か。"""
+    if os.path.islink(path) or not os.path.isfile(path):
+        return False
+    real_root = os.path.realpath(root)
+    return os.path.realpath(path).startswith(real_root + os.sep)
+
+
+def remove_empty_dirs(root, path):
+    directory = os.path.dirname(path)
+    real_root = os.path.realpath(root)
+    while os.path.realpath(directory).startswith(real_root + os.sep):
+        try:
+            os.rmdir(directory)
+        except OSError:
+            break
+        directory = os.path.dirname(directory)
+
+
+def write_metrics(path, now, success, deleted, deleted_bytes, candidates, failed, dry_run):
+    rows = [
+        ("plex_cleanup_last_run_timestamp_seconds", "Unix time when the last run ended", now),
+        ("plex_cleanup_last_success", "1 if the last run finished without an error, otherwise 0", int(success)),
+        ("plex_cleanup_candidates", "Watched files past the grace period found by the last run", candidates),
+        ("plex_cleanup_deleted_files", "Files deleted by the last run (0 with --dry-run)", deleted),
+        ("plex_cleanup_deleted_bytes", "Bytes deleted by the last run (0 with --dry-run)", deleted_bytes),
+        ("plex_cleanup_failed_files", "Files that could not be deleted in the last run", failed),
+        ("plex_cleanup_dry_run", "1 if the last run was a dry run", int(dry_run)),
+    ]
+    lines = []
+    for name, help_text, value in rows:
+        lines += [f"# HELP {name} {help_text}.", f"# TYPE {name} gauge", f"{name} {value}"]
+    directory = os.path.dirname(os.path.abspath(path))
+    # textfile コレクタが書きかけのファイルを読まないよう、同じディレクトリに書いてから置き換える
+    with tempfile.NamedTemporaryFile("w", dir=directory, prefix=".plex-cleanup.", delete=False) as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(f.name, 0o644)
+    os.replace(f.name, path)
+
+
+def main():
+    # systemd のサービスは LANG がないことがある。ログ（日本語）が文字化けや例外にならないようにする
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--plex-url", default="http://127.0.0.1:32400")
+    parser.add_argument("--preferences-file", required=True, help="Preferences.xml（サーバーのトークンを読む）")
+    parser.add_argument("--map", action="append", required=True, help="コンテナ内のパス=ホストのパス（複数可）")
+    parser.add_argument("--grace-days", type=float, default=7)
+    parser.add_argument("--max-deletes", type=int, default=30)
+    parser.add_argument("--metrics-file", help="書き出す .prom ファイル（textfile コレクタが読む）")
+    parser.add_argument("--dry-run", action="store_true", help="消さずに、消すものを表示する")
+    args = parser.parse_args()
+    maps = parse_maps(args.map)
+
+    deleted = failed = deleted_bytes = candidates = 0
+    success = False
+    refresh = set()
+    try:
+        token = read_token(args.preferences_file)
+        cutoff = time.time() - args.grace_days * 86400
+        due = [item for item in watched_items(args.plex_url.rstrip("/"), token, maps) if item[2] <= cutoff]
+        candidates = len(due)
+        log(f"視聴済みで {args.grace_days:g} 日以上経ったファイル: {candidates} 件{'（dry-run）' if args.dry_run else ''}")
+        for section, title, viewed_at, container_file in sorted(due, key=lambda i: i[2]):
+            if deleted >= args.max_deletes:
+                log(f"WARN 1 回の上限（{args.max_deletes} 件）に達した。残りは次の実行で消す")
+                break
+            located = to_host_path(container_file, maps)
+            if not located:
+                log(f"WARN マップにない、または危ないパスなので消さない: {container_file}")
+                continue
+            root, path = located
+            if not is_safe_file(root, path):
+                log(f"スキップ（ファイルがない、またはライブラリの外・シンボリックリンク）: {path}")
+                continue
+            size = os.path.getsize(path)
+            viewed = time.strftime("%Y-%m-%d", time.localtime(viewed_at))
+            if args.dry_run:
+                log(f"[dry-run] 削除する: {path} ({size} bytes, 視聴: {viewed}, {title})")
+                deleted += 1  # 上限の判定のため数える（メトリクスでは 0 にする）
+                continue
+            try:
+                os.remove(path)
+            except OSError as e:
+                log(f"ERROR 削除できない: {path}: {e}")
+                failed += 1
+                continue
+            log(f"削除した: {path} ({size} bytes, 視聴: {viewed}, {title})")
+            deleted += 1
+            deleted_bytes += size
+            refresh.add(section)
+            remove_empty_dirs(root, path)
+        success = failed == 0
+    except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+        log(f"ERROR Plex の API を読めない（何も消さずに終了する）: {e}")
+
+    if refresh:
+        for section in sorted(refresh):
+            try:
+                api_get(args.plex_url.rstrip("/"), f"/library/sections/{section}/refresh", token)
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                log(f"WARN ライブラリのスキャンを依頼できない（Plex が自動で検知する）: {e}")
+    if args.metrics_file:
+        reported_deleted = 0 if args.dry_run else deleted
+        try:
+            write_metrics(args.metrics_file, int(time.time()), success, reported_deleted, deleted_bytes, candidates, failed, args.dry_run)
+        except OSError as e:
+            log(f"WARN メトリクスを書けない: {args.metrics_file}: {e}")
+    log(f"完了: 削除 {0 if args.dry_run else deleted} 件 ({deleted_bytes} bytes)、失敗 {failed} 件")
+    sys.exit(0 if success else 1)
+
+
+if __name__ == "__main__":
+    main()

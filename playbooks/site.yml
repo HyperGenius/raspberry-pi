@@ -45,6 +45,9 @@
     # Docker を導入する（/var/lib/docker に p3 がマウントされていなければ何もせずに失敗する）
     - role: docker
       tags: [docker]
+    # 時刻を NTP で同期し、起動時に録画系の unit を同期の後にする（common のタイムゾーンの後）
+    - role: time_sync
+      tags: [time_sync]
 
 # SFTPGo で USB のディレクトリを LAN に公開する（sftpgo グループのホストだけ）。
 # ユーザーのパスワードのハッシュを vault から読み込むため --ask-vault-pass が必要。
@@ -85,6 +88,27 @@
     # docker・usb_storage の後に実行する（/mnt/data が USB の ext4 でなければ何もせずに失敗する）
     - role: plex
       tags: [plex]
+
+# FreshRSS で RSS を集約する（freshrss グループのホストだけ）。
+# ユーザーのパスワードを vault から読み込むため --ask-vault-pass が必要
+- name: Aggregate feeds with FreshRSS
+  hosts: freshrss
+  become: true
+  pre_tasks:
+    - name: Load the secrets
+      ansible.builtin.include_vars:
+        file: "{{ inventory_dir }}/vault.yml"
+      tags: [freshrss, rss_embedding, article_summary]
+  roles:
+    # docker・usb_storage の後に実行する（バックアップの置き場所が USB の ext4 でなければ何もせずに失敗する）
+    - role: freshrss
+      tags: [freshrss]
+    # freshrss の記事とラベルを取り出し、埋め込みを計算して貯める。freshrss role の変数（API の URL・ユーザー・パスワード）を使う
+    - role: rss_embedding
+      tags: [rss_embedding]
+    # 🤔 を付けた記事を LLM（Claude の API）で要約する。記事とラベルは rss_embedding の DB を読み、要約は freshrss の拡張が表示する
+    - role: article_summary
+      tags: [article_summary]
 
 # Grafana Alloy でメトリクスを Grafana Cloud に送る（monitoring グループのホストだけ）。
 # Grafana Cloud のトークンを vault から読み込むため --ask-vault-pass が必要

@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+FROM {{ rss_embedding_base_image }}
+# モデルはイメージに入れる（実行時にダウンロードしない）。チェックサムが違えばビルドが失敗する。
+# ADD に作らせると /model も 644 になり、権限（capability）を外したコンテナから中を読めない
+RUN mkdir -m 755 /model
+{% for file in rss_embedding_model_files %}
+ADD --checksum=sha256:{{ file.sha256 }} --chmod=644 https://huggingface.co/{{ rss_embedding_model }}/resolve/{{ rss_embedding_model_revision }}/{{ file.path }} /model/{{ file.name }}
+{% endfor %}
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --no-deps --only-binary=:all: --root-user-action=ignore --requirement /tmp/requirements.txt
+# DB に記録するモデルの名前。変わると、すべての記事の埋め込みを計算し直す
+ENV PYTHONUNBUFFERED=1 MODEL_ID={{ rss_embedding_model }}@{{ rss_embedding_model_revision[:12] }}/{{ rss_embedding_model_files[0].path | basename }}
+COPY --chmod=755 rss-embedding /usr/local/bin/rss-embedding
+ENTRYPOINT ["/usr/local/bin/rss-embedding"]

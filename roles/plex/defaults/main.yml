@@ -20,6 +20,18 @@ plex_gid: 1000
 # cgroup v2 の cpu.weight では 512 → 59（既定の 1024 → 100）になる
 plex_cpu_shares: 512
 
+# ---- 視聴済みの削除（plex-cleanup。plex-cleanup.timer が毎日実行する）----
+# Plex で視聴済みになってから plex_cleanup_grace_days 日経ったファイルを、ライブラリから削除する（ライブラリは読み取り専用でマウントしているので、
+# 削除は Plex の外のこのジョブが行う）。PC にマスターがあることが前提。未視聴のファイルは消さない。アカウントは 1 つの前提
+plex_cleanup_enabled: true
+# true の間は何も消さず、消すものをログ（journalctl -u plex-cleanup）に出すだけ。最初の導入では true のまま結果を確かめてから false にする
+plex_cleanup_dry_run: true
+plex_cleanup_grace_days: 7
+# 1 回に消す件数の上限（API の異常などで大量に消さないための保険。残りは次の実行で消す）
+plex_cleanup_max_deletes: 30
+# systemd の OnCalendar の書式。EPGStation の録画・Plex の視聴が少ない時間にする
+plex_cleanup_schedule: "*-*-* 04:30:00"
+
 # サーバーの設定（Plex の API の /:/prefs で設定する。画面で変えても次の実行で戻る）。
 # キーは Plex の設定の id（https://support.plex.tv/articles/201105343-advanced-hidden-server-settings/ など）。
 # ここにない設定は Plex の画面で変えてよい
