@@ -96,5 +96,27 @@ Alloy の導入（初回だけ。管理者権限の PowerShell で）:
 
 仕様と検証の結果は [spec/windows-tts.md](../spec/windows-tts.md)。NVIDIA の GPU が必要（CPU でも動くが、音声の長さの約 3 倍の時間がかかる）。
 
-1. [Irodori-TTS](https://github.com/Aratako/Irodori-TTS) を `C:\projects\Irodori-TTS` に clone し、そのフォルダで `uv sync --extra cu132` を実行する。別の場所に置くなら、`.env.ps1` に `IRODORI_TTS_DIR` を書く
+1. [Irodori-TTS](https://github.com/Aratako/Irodori-TTS) を入れる。最新版ではなく、検証したコミットを使う（モデルの世代が変わると動かなくなるため）。別の場所に置くなら、`.env.ps1` に `IRODORI_TTS_DIR` を書く
+
+   ```powershell
+   git clone https://github.com/Aratako/Irodori-TTS.git C:\projects\Irodori-TTS
+   cd C:\projects\Irodori-TTS
+   git checkout f3c7855
+   uv sync --extra cu132
+   ```
+
 2. テキストファイルを渡して変換する。渡し方・サンプル・読み違いの直し方は [scripts/README.md](../../scripts/README.md)。初回だけモデル（約 5 GB）をダウンロードする
+
+### Irodori-TTS を更新する
+
+`git pull` で更新されるのはコードだけで、モデルは変わらない。コードが新しい世代の専用になると、`scripts/irodori_tts.py` に書いてあるモデル（v5-Small）を読めなくなる。
+
+1. `C:\projects\Irodori-TTS` で変更を見る。新しい世代の公開（`Release Irodori-TTS v…`）があれば、更新せず、先にスクリプトの対応を決める
+
+   ```powershell
+   git fetch
+   git log --oneline HEAD..origin/main
+   ```
+
+2. 問題がなければ `git checkout origin/main` と `uv sync --extra cu132` を実行し、短いテキストを 1 件変換して確かめる
+3. 動いたら、この手順と [spec/windows-tts.md](../spec/windows-tts.md) のコミットを書き換える。動かなければ `git checkout f3c7855` と `uv sync --extra cu132` で戻す
