@@ -7,7 +7,7 @@
 - 日本語は書かない（スクリプト内は ASCII。5.1 は BOM なしの UTF-8 を ANSI として読む）。ログ・`.prom` は BOM なし UTF-8 で書く
 - 終了は必ず `Complete-Run`（`Copy-Recordings.ps1`）を通す。直接 `exit` するとメトリクスが書かれない
 - `-WhatIf` ではファイルを書かない（ログ・メトリクス・コピー・削除のどれも）
-- `exit_reason` の値と `copy_recordings_*` の名前は Terraform が使う契約。増減は Mac 側と合わせる（ルートの CLAUDE.md）
+- `exit_reason` の値と `copy_recordings_*` の名前は Terraform が使う契約。増減は Mac 側と合わせる（.claude/rules/metrics-contract.md）
 - `Copy-Recordings.ps1` の中でスリープしない。`-SleepAfter` は別タスク（`Sleep-Computer.ps1`）を起動するだけ
 - SYSTEM のタスクで動くスクリプトは、失敗が画面に出ない。起動直後にログを 1 行書き、`trap` で失敗をログに残す（`Sleep-Computer.ps1` が最初の実機の実行で何も残さず、原因を後から追えなかった）
 - ドキュメントに Windows のパス（`C:\projects\MyProducts\raspberry-pi\...`）を書くとき、スクリプトや here-document 経由で書くと `\r` `\t` `\n` などが制御文字になって消える（以前、`SleepAfterCopy` の登録例で `raspberry-pi` の `\r` が欠け、タスクが 2 回続けて起動に失敗した）。書いたあとに `grep` でパスを確認し、Edit ツールで直す
