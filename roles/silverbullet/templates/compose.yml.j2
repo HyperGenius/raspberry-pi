@@ -1,0 +1,28 @@
+# {{ ansible_managed }}
+# silverbullet.service（systemd）から起動する
+name: silverbullet
+services:
+  silverbullet:
+    image: {{ silverbullet_image }}
+    container_name: {{ silverbullet_container_name }}
+    restart: unless-stopped
+    # EPGStation（既定の 1024）と CPU を取り合ったときに譲る
+    cpu_shares: {{ silverbullet_cpu_shares }}
+    environment:
+      TZ: {{ timezone | default('Asia/Tokyo') }}
+      # 更新の確認（silverbullet.md への 1 日 1 回の通信）をしない。バージョンは silverbullet_image で固定する
+      SB_UPDATE_CHECK: "0"
+    ports:
+      - "{{ silverbullet_http_port }}:3000"
+    healthcheck:
+      test: [CMD, curl, -fsS, -o, /dev/null, "http://127.0.0.1:3000/.instance"]
+      interval: 120s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
+    volumes:
+      # ページ（Markdown）、変更の履歴（Git）、アカウント。Docker の volume = SD カードの p3
+      - data:/data
+volumes:
+  data:

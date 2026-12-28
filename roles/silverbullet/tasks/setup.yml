@@ -1,0 +1,74 @@
+---
+# 管理者と最初のスペースを作る（volume が空のときだけ。main.yml から実行する）。
+# 初期設定の画面は、開いた人が管理者になれる。LAN に見せないよう、ポートを公開しない一時コンテナで済ませてから、サービスを起動する
+
+# volume だけが作り直された場合、動いているサービスが初期設定の画面を出している
+- name: Stop silverbullet.service before the setup
+  ansible.builtin.command: docker compose down
+  args:
+    chdir: "{{ silverbullet_dir }}"
+  changed_when: false
+
+# 前回の実行が途中で止まったときに残ったもの
+- name: Remove the leftover setup container
+  ansible.builtin.command: docker rm --force {{ silverbullet_setup_container_name }}
+  changed_when: false
+  failed_when: false
+
+- name: Set up SilverBullet in a container without published ports
+  block:
+    # 新しい volume は root の所有になる。サーバーを root で動かさない
+    - name: Set the owner of the new volume
+      ansible.builtin.command:
+        argv: [docker, compose, run, --rm, --no-TTY, --name, "{{ silverbullet_setup_container_name }}", --entrypoint, chown,
+               silverbullet, "{{ silverbullet_uid }}:{{ silverbullet_gid }}", /data]
+        chdir: "{{ silverbullet_dir }}"
+      changed_when: true
+
+    # docker compose run は ports を公開しない
+    - name: Start the setup container
+      ansible.builtin.command:
+        argv: [docker, compose, run, --detach, --name, "{{ silverbullet_setup_container_name }}", silverbullet]
+        chdir: "{{ silverbullet_dir }}"
+      changed_when: true
+
+    - name: Wait for the setup API
+      ansible.builtin.command:
+        argv: [docker, exec, "{{ silverbullet_setup_container_name }}", curl, -fsS, "http://127.0.0.1:3000/.setup/api/status"]
+      register: silverbullet_setup_status
+      until: silverbullet_setup_status.rc == 0
+      retries: 30
+      delay: 1
+      changed_when: false
+
+    # パスワードは標準入力で渡し、引数・環境変数に残さない
+    - name: Create the administrator and the space
+      ansible.builtin.command:
+        argv: [docker, exec, --interactive, "{{ silverbullet_setup_container_name }}", curl, -sS, --fail-with-body,
+               -H, "Content-Type: application/json", --data-binary, "@-", "http://127.0.0.1:3000/.setup/api/complete"]
+        stdin: "{{ silverbullet_setup_request | to_json }}"
+      vars:
+        silverbullet_setup_request:
+          primaryUrl: "{{ silverbullet_base_url }}"
+          adminUsername: "{{ silverbullet_user }}"
+          adminPassword: "{{ silverbullet_password }}"
+          space:
+            name: "{{ silverbullet_space }}"
+            prefix: "/{{ silverbullet_space }}"
+            starter:
+              type: none
+      register: silverbullet_setup
+      changed_when: true
+      notify: Restart silverbullet  # 上で止めたので、unit が active のままでも起動し直す
+      failed_when: false  # 次の assert で表示する
+      no_log: true
+
+    - name: Fail unless SilverBullet was set up
+      ansible.builtin.assert:
+        that: silverbullet_setup.rc == 0
+        fail_msg: "SilverBullet の初期設定に失敗した: {{ silverbullet_setup.stdout }} {{ silverbullet_setup.stderr }}"
+        quiet: true
+  always:
+    - name: Remove the setup container
+      ansible.builtin.command: docker rm --force {{ silverbullet_setup_container_name }}
+      changed_when: false

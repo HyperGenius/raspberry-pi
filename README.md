@@ -2,7 +2,7 @@
 
 Raspberry Pi のプロビジョニング用 IaC（Ansible）と、監視（Grafana Cloud）の設定（Terraform）、録画を受け取る Windows PC 側のスクリプト（PowerShell）。
 
-自宅の Raspberry Pi 4 で、ファイル共有（SFTPGo）、テレビの録画（Mirakurun + EPGStation）、動画の配信（Plex）、RSS リーダー（FreshRSS）と記事の要約を動かす。すべて LAN の中だけで使う。
+自宅の Raspberry Pi 4 で、ファイル共有（SFTPGo）、テレビの録画（Mirakurun + EPGStation）、動画の配信（Plex）、RSS リーダー（FreshRSS）と記事の要約、共同編集のメモ（SilverBullet）を動かす。すべて LAN の中だけで使う。
 
 ## 構成
 
@@ -23,7 +23,7 @@ Mac で実行する。初めて使うときは、先に [Raspberry Pi の準備]
 ```sh
 ansible-galaxy collection install -r requirements.yml
 
-# 全台（sftpgo・epgstation・freshrss・monitoring グループのホストがあるため vault のパスワードが必要）
+# 全台（sftpgo・epgstation・freshrss・silverbullet・monitoring グループのホストがあるため vault のパスワードが必要）
 ansible-playbook playbooks/site.yml --ask-vault-pass
 
 # 特定のホストだけ
@@ -46,6 +46,7 @@ ansible-playbook playbooks/site.yml --limit rpi-01 --tags docker
 | ファイル共有のユーザーを追加する、API で使う、ライブラリを移す | [sftpgo.md](docs/guide/sftpgo.md) |
 | チャンネルスキャン、Plex の登録、視聴済みの自動削除 | [tv.md](docs/guide/tv.md) |
 | 記事の仕分け、フィードの追加、復元、Claude の API キーの更新 | [rss.md](docs/guide/rss.md) |
+| メモを Claude Code と共同編集する、`sb` を入れる、復元 | [silverbullet.md](docs/guide/silverbullet.md) |
 
 ## 仕様（docs/spec）
 
@@ -59,6 +60,7 @@ ansible-playbook playbooks/site.yml --limit rpi-01 --tags docker
 | `freshrss`（RSS リーダー） | [freshrss.md](docs/spec/freshrss.md) |
 | `rss_embedding`（記事の埋め込み） | [rss-embedding.md](docs/spec/rss-embedding.md) |
 | `article_summary`（記事の要約） | [article-summary.md](docs/spec/article-summary.md) |
+| `silverbullet`（共同編集のメモ） | [silverbullet.md](docs/spec/silverbullet.md) |
 | `alloy`（メトリクスの収集） | [alloy.md](docs/spec/alloy.md) |
 | `terraform/grafana-cloud`（ダッシュボード・アラート） | [grafana-cloud.md](docs/spec/grafana-cloud.md) |
 | `scripts/` `windows/`（Windows PC） | [windows-scripts.md](docs/spec/windows-scripts.md) |

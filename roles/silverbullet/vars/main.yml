@@ -1,0 +1,19 @@
+---
+# compose.yml を置くディレクトリ（docker compose のプロジェクトディレクトリ）
+silverbullet_dir: /opt/silverbullet
+silverbullet_container_name: silverbullet
+
+# 初期設定にだけ使う一時コンテナ（ポートを公開しない）
+silverbullet_setup_container_name: silverbullet-setup
+
+# データの volume（compose のプロジェクト名 + _data）の、ホスト側の場所
+silverbullet_volume_path: /var/lib/docker/volumes/silverbullet_data/_data
+
+# コンテナの中でサーバーを動かす UID / GID。イメージは /data の所有者で動く
+silverbullet_uid: 1000
+silverbullet_gid: 1000
+
+silverbullet_url: http://127.0.0.1:{{ silverbullet_http_port }}
+
+silverbullet_backup_script: /usr/local/libexec/silverbullet-backup
+silverbullet_backup_units: [silverbullet-backup.service, silverbullet-backup.timer]

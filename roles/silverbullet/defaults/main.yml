@@ -1,0 +1,28 @@
+---
+# SilverBullet のイメージ（バージョンを固定する。上げるときは https://silverbullet.md/CHANGELOG を確認する）。
+# -slim は Chromium なし（Runtime API を使わない）
+silverbullet_image: ghcr.io/silverbulletmd/silverbullet:3.0.1-slim
+
+# ホスト側のポート（ブラウザ・API）。8080 は SFTPGo、8081 は FreshRSS が使う
+silverbullet_http_port: 8082
+
+# ブラウザで開く URL（例: http://192.168.10.55:8082。末尾の / なし）。違う URL ではログインできない。最初の初期設定のときにだけ使われる
+silverbullet_base_url: ""
+
+# 管理者（1 人だけ）とパスワード。パスワードは vault に置く。どちらも最初の初期設定のときにだけ使われる
+silverbullet_user: silverbullet
+silverbullet_password: "{{ vault_silverbullet_password }}"
+
+# 最初に作るスペース（ページの置き場所）の名前。URL は <silverbullet_base_url>/<名前>/
+silverbullet_space: memo
+
+# CPU の配分の重み（Docker の既定は 1024）。EPGStation（録画・エンコード）と CPU を取り合ったときに譲る
+silverbullet_cpu_shares: 512
+
+# ---- バックアップ（silverbullet-backup.timer が毎日実行する）----
+# 置き場所（USB の ext4 上）。データ（SD カードの p3）と別のディスクにする。パスワードのハッシュを含むので、SFTPGo で公開する場所には置かない
+silverbullet_backup_dir: /mnt/data/silverbullet-backup
+# 残す世代の数
+silverbullet_backup_keep: 14
+# systemd の OnCalendar の書式
+silverbullet_backup_schedule: "*-*-* 04:40:00"

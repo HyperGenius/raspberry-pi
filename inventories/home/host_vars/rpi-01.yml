@@ -67,6 +67,10 @@ sftpgo_users:
 freshrss_user: genius
 freshrss_base_url: http://192.168.10.55:8081
 
+# SilverBullet（roles/silverbullet）。パスワードは vault に置く
+silverbullet_user: genius
+silverbullet_base_url: http://192.168.10.55:8082
+
 # plex-cleanup（視聴済みの削除）。dry-run の結果（14 件）を確認したので、実際に削除する
 plex_cleanup_dry_run: false
 

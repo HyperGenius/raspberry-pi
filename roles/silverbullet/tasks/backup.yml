@@ -1,0 +1,49 @@
+---
+# データのバックアップ（silverbullet-backup と systemd の service / timer）。main.yml の最後に実行する
+- name: Check whether silverbullet-backup.timer is installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/silverbullet-backup.timer
+  register: silverbullet_backup_timer_stat
+
+# パスワードのハッシュを含むので、root だけが読めるようにする
+- name: Create {{ silverbullet_backup_dir }}
+  ansible.builtin.file:
+    path: "{{ silverbullet_backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Create {{ silverbullet_backup_script | dirname }}
+  ansible.builtin.file:
+    path: "{{ silverbullet_backup_script | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: Install the silverbullet-backup script
+  ansible.builtin.copy:
+    src: silverbullet-backup
+    dest: "{{ silverbullet_backup_script }}"
+    mode: "0755"
+
+- name: Install silverbullet-backup.service and silverbullet-backup.timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    mode: "0644"
+  loop: "{{ silverbullet_backup_units }}"
+  register: silverbullet_backup_unit_files
+
+# timer を有効にする前に、unit の変更を反映する（handler だとプレイの最後になる）
+- name: Reload systemd for silverbullet-backup
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: silverbullet_backup_unit_files is changed and not ansible_check_mode
+
+# --check で初めて導入する場合は、ユニットがまだないので起動しない
+- name: Enable silverbullet-backup.timer
+  ansible.builtin.systemd_service:
+    name: silverbullet-backup.timer
+    enabled: true
+    state: started
+  when: not ansible_check_mode or silverbullet_backup_timer_stat.stat.exists

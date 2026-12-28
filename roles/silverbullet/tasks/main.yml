@@ -1,0 +1,133 @@
+---
+# 実行順序: 設定の検証 → 実行前チェック → イメージ → compose.yml → 初期設定（ポートを公開しない）
+#          → systemd ユニット →（handler で反映）→ 検証 → バックアップ
+- name: Validate silverbullet settings
+  ansible.builtin.assert:
+    that:
+      - silverbullet_user is match('^[A-Za-z0-9]{1,38}$')
+      - silverbullet_password | length >= 8
+      - silverbullet_space is match('^[a-z0-9]+(-[a-z0-9]+)*$')
+      - silverbullet_http_port | int >= 1
+      - silverbullet_http_port | int <= 65535
+      - silverbullet_base_url is match('^https?://[^\s/]+$')
+      - silverbullet_cpu_shares | int >= 2
+      - silverbullet_backup_dir is match('^/[^\s]+[^/\s]$')
+      - silverbullet_backup_keep | int >= 1
+    fail_msg: >-
+      silverbullet_user は英数字 38 文字まで、パスワード（vault の項目は vault.yml.example を参照）は 8 文字以上、
+      silverbullet_space は英小文字・数字・ハイフンにすること。silverbullet_base_url は http(s) の URL（末尾の / とパスなし）にすること。
+      silverbullet_backup_dir は絶対パス（末尾の / なし）、silverbullet_backup_keep は 1 以上、silverbullet_cpu_shares は 2 以上にすること
+    quiet: true
+
+# ---- 実行前チェック（何も変更する前に確認する）----
+- name: Check that docker compose is available
+  ansible.builtin.command: docker compose version
+  register: silverbullet_compose_version
+  changed_when: false
+  failed_when: false
+  check_mode: false  # 読み取りのみ
+
+- name: Fail unless docker compose is available
+  ansible.builtin.assert:
+    that: silverbullet_compose_version.rc == 0
+    fail_msg: docker compose が使えない。先に docker role（--tags docker）を実行すること
+    quiet: true
+
+# USB がマウントされていなければ、パスは SD カード（/）上になる
+- name: Find the filesystem under {{ silverbullet_backup_dir }}
+  ansible.builtin.command: findmnt -n -o TARGET,FSTYPE --target {{ silverbullet_backup_dir | dirname }}
+  register: silverbullet_findmnt
+  changed_when: false
+  failed_when: false
+  check_mode: false  # 読み取りのみ
+
+- name: Fail unless the backup directory is on a USB ext4 volume
+  ansible.builtin.assert:
+    that:
+      - silverbullet_findmnt.rc == 0
+      - silverbullet_findmnt.stdout.split() | first != '/'
+      - silverbullet_findmnt.stdout.split() | last == 'ext4'
+    fail_msg: >-
+      {{ silverbullet_backup_dir }} が USB の ext4 上にない（{{ silverbullet_findmnt.stdout | regex_replace('\s+', ' ') }}）。
+      USB がマウントされているか確認すること（--tags usb_storage）
+    quiet: true
+
+- name: Check the silverbullet_backup_schedule
+  ansible.builtin.command:
+    argv: [systemd-analyze, calendar, "{{ silverbullet_backup_schedule }}"]
+  changed_when: false
+  check_mode: false  # 読み取りのみ
+
+# ---- イメージ（起動時にネットワークに依存しないよう、先に取得しておく）----
+- name: Check whether {{ silverbullet_image }} is present
+  ansible.builtin.command:
+    argv: [docker, image, inspect, "--format={{ '{{.Id}}' }}", "{{ silverbullet_image }}"]
+  register: silverbullet_image_inspect
+  changed_when: false
+  failed_when: false
+  check_mode: false  # 読み取りのみ
+
+- name: Pull {{ silverbullet_image }}
+  ansible.builtin.command:
+    argv: [docker, pull, --quiet, "{{ silverbullet_image }}"]
+  when: silverbullet_image_inspect.rc != 0
+  changed_when: true
+
+# ---- 設定 ----
+- name: Create {{ silverbullet_dir }}
+  ansible.builtin.file:
+    path: "{{ silverbullet_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write compose.yml
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ silverbullet_dir }}/compose.yml"
+    mode: "0644"
+    validate: docker compose -f %s config --quiet
+  notify: Restart silverbullet
+
+# users.json があれば初期設定は済んでいる
+- name: Check whether SilverBullet is set up
+  ansible.builtin.stat:
+    path: "{{ silverbullet_volume_path }}/users.json"
+  register: silverbullet_users_stat
+
+- name: Set up SilverBullet
+  ansible.builtin.include_tasks: setup.yml
+  when: not silverbullet_users_stat.stat.exists and not ansible_check_mode
+
+- name: Check whether silverbullet.service is installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/silverbullet.service
+  register: silverbullet_unit_stat
+
+- name: Install silverbullet.service
+  ansible.builtin.template:
+    src: silverbullet.service.j2
+    dest: /etc/systemd/system/silverbullet.service
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart silverbullet
+
+- name: Apply the changes before starting
+  ansible.builtin.meta: flush_handlers
+
+# --check で初めて導入する場合は、ユニットがまだないので起動しない
+- name: Start silverbullet.service
+  ansible.builtin.systemd_service:
+    name: silverbullet
+    enabled: true
+    state: started
+  when: not ansible_check_mode or silverbullet_unit_stat.stat.exists
+
+- name: Verify SilverBullet
+  ansible.builtin.include_tasks: verify.yml
+  when: not ansible_check_mode
+
+- name: Back up SilverBullet with silverbullet-backup
+  ansible.builtin.include_tasks: backup.yml

@@ -5,6 +5,7 @@ paths:
   - "roles/epgstation/**"
   - "roles/plex/**"
   - "roles/freshrss/**"
+  - "roles/silverbullet/**"
   - "roles/rss_embedding/**"
   - "roles/article_summary/**"
 ---

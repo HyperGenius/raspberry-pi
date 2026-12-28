@@ -110,6 +110,21 @@
     - role: article_summary
       tags: [article_summary]
 
+# SilverBullet で使い捨てのドキュメントを共同編集する（silverbullet グループのホストだけ）。
+# 管理者のパスワードを vault から読み込むため --ask-vault-pass が必要
+- name: Share notes with SilverBullet
+  hosts: silverbullet
+  become: true
+  pre_tasks:
+    - name: Load the secrets
+      ansible.builtin.include_vars:
+        file: "{{ inventory_dir }}/vault.yml"
+      tags: [silverbullet]
+  roles:
+    # docker・usb_storage の後に実行する（バックアップの置き場所が USB の ext4 でなければ何もせずに失敗する）
+    - role: silverbullet
+      tags: [silverbullet]
+
 # Grafana Alloy でメトリクスを Grafana Cloud に送る（monitoring グループのホストだけ）。
 # Grafana Cloud のトークンを vault から読み込むため --ask-vault-pass が必要
 - name: Send metrics to Grafana Cloud with Alloy

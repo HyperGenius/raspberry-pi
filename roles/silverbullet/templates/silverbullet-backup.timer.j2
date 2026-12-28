@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# silverbullet-backup.service を定期的に実行する
+[Unit]
+Description=Back up SilverBullet (timer)
+
+[Timer]
+OnCalendar={{ silverbullet_backup_schedule }}
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
