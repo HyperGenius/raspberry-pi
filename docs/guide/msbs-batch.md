@@ -75,4 +75,5 @@ journalctl -u msbs-batch --no-pager | grep Slack   # 「バトル結果を Slack
 | `Required uv version ... does not match` | msbs-next が uv を上げた。[spec](../spec/msbs-batch.md) のとおり `msbs_batch_uv_version` と `msbs_batch_uv_sha256` を直す |
 | `main ブランチではありません` / `Not possible to fast-forward` | クローンを手で変えた。`/var/lib/msbs-batch/msbs-next` を消して、role を実行する |
 | `Slack に通知できませんでした` / `Slack がエラーを返しました` | バトルの結果は保存されている。404 なら Webhook が無効なので、発行し直して vault を直す |
+| `Could not resolve host` / `could not translate host name` | 名前解決の失敗。最後に `Finished` が出ていれば問題ない。`Failed` なら、もう一度実行する |
 | `Failed to upload analysis log` | 問題ない。解析用のログを GCS に保存しないため、バトルを処理するたびに出る |

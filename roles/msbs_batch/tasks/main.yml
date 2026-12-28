@@ -79,12 +79,17 @@
         - "{{ msbs_batch_uv_bin_dir | dirname }}"
         - "{{ msbs_batch_uv_bin_dir }}"
 
+    # ダウンロードとクローンは、名前解決がときどき失敗するため、繰り返す
     - name: Download uv {{ msbs_batch_uv_version }}
       ansible.builtin.get_url:
         url: "https://github.com/astral-sh/uv/releases/download/{{ msbs_batch_uv_version }}/uv-aarch64-unknown-linux-gnu.tar.gz"
         dest: "{{ msbs_batch_uv_download_dir }}/uv.tar.gz"
         checksum: "sha256:{{ msbs_batch_uv_sha256 }}"
         mode: "0644"
+      register: msbs_batch_uv_download
+      until: msbs_batch_uv_download is succeeded
+      retries: 5
+      delay: 15
 
     - name: Extract uv
       ansible.builtin.unarchive:
@@ -109,6 +114,10 @@
         dest: "{{ msbs_batch_repo_dir }}"
         version: main
         update: false
+      register: msbs_batch_clone
+      until: msbs_batch_clone is succeeded
+      retries: 5
+      delay: 15
 
     - name: Write the environment file
       ansible.builtin.copy:
@@ -127,6 +136,10 @@
         argv: ["{{ msbs_batch_uv_bin_dir }}/uv", sync, --locked, --no-dev]
         chdir: "{{ msbs_batch_repo_dir }}/backend"
         creates: "{{ msbs_batch_repo_dir }}/backend/.venv/bin/python"
+      register: msbs_batch_sync
+      until: msbs_batch_sync is succeeded
+      retries: 5
+      delay: 15
 
     # DB には接続しない
     - name: Check that uv and the dependencies work
