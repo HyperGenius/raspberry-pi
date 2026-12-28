@@ -8,13 +8,16 @@
 |---|---|
 | `/var/lib/msbs-batch/` | 専用のユーザー `msbs-batch`（ログイン不可）のホーム。`0700` |
 | `/var/lib/msbs-batch/msbs-next/` | msbs-next のクローン（`main`） |
-| `/var/lib/msbs-batch/msbs-next/backend/.env` | DB の接続文字列（`msbs-batch` の `0600`） |
+| `/var/lib/msbs-batch/msbs-next/backend/.env` | DB の接続文字列と Slack 通知の設定（`msbs-batch` の `0600`）。role が全体を書き込むので、手で足した行は消える |
 | `/var/lib/msbs-batch/uv-<バージョン>/`・`.local/bin/uv` | uv と、そのリンク |
 | `/etc/systemd/system/msbs-batch.{service,timer}` | 毎日の実行 |
 
 | 変数 | 既定 | 内容 |
 |---|---|---|
 | `msbs_batch_database_url` | `vault_msbs_batch_database_url` | DB の接続文字列 |
+| `msbs_batch_slack_webhook_url` | `vault_msbs_batch_slack_webhook_url`（なければ空） | バトル結果を送る Slack の Webhook URL。空なら通知しない |
+| `msbs_batch_notify_user_ids` | `vault_msbs_batch_notify_user_ids`（なければ空） | 結果を通知するユーザー（Clerk の User ID）のリスト |
+| `msbs_batch_frontend_base_url` | `https://msbs-next.liber-biz.com` | 通知に載せるリンクの先頭 |
 | `msbs_batch_timer_enabled` | `false` | 毎日の実行。`false` にすると timer を止める（手動の実行はできる） |
 | `msbs_batch_schedule` | `*-*-* 21:00:00 Asia/Tokyo` | 実行する時刻（systemd の `OnCalendar`）。msbs-next の画面のカウントダウンと同じ時刻 |
 | `msbs_batch_timeout` | `1h` | 実行時間の上限 |
@@ -29,5 +32,6 @@
 - 書き込めるのは `/var/lib/msbs-batch` だけ
 - 電源が切れていて逃した回は、次の起動時に実行する（`Persistent=true`）
 - 失敗しても、エントリーは DB に残り、次の実行で処理される。失敗は Slack に通知しない
+- Slack に送るのは、処理したバトルの結果だけ。文面と送る条件は msbs-next の `docs/features/battle-result-notification.md` にある。送信に失敗しても、結果は保存され、再送はしない
 - **ほかの場所で同時に実行しない**（Mac の launchd、msbs-next の GitHub Actions の手動実行）。同じバトルを二重に処理する恐れがある
 - ログは journald（RAM 上）にだけ残り、再起動で消える

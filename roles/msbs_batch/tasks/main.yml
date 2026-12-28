@@ -1,11 +1,24 @@
 ---
-# 実行順序: 設定の検証 → ユーザー → uv → クローン → 接続文字列 → 依存のインストール → systemd ユニット
+# 実行順序: 設定の検証 → ユーザー → uv → クローン → .env → 依存のインストール → systemd ユニット
 - name: Check that the database URL is set
   ansible.builtin.assert:
     that:
       - msbs_batch_database_url is match('^postgres(ql)?://[^\s\x27"\\$]+$')
     fail_msg: DB の接続文字列がない。vault に vault_msbs_batch_database_url を追加すること（項目は vault.yml.example を参照）
     quiet: true
+  no_log: true
+
+- name: Check the settings for the Slack notification
+  ansible.builtin.assert:
+    that:
+      - msbs_batch_slack_webhook_url is match('^https://hooks\.slack\.com/[A-Za-z0-9/_-]+$')
+      - msbs_batch_notify_user_ids is not string
+      - msbs_batch_notify_user_ids | length > 0
+      - msbs_batch_notify_user_ids | reject('match', '^user_[A-Za-z0-9]+$') | list | length == 0
+      - msbs_batch_frontend_base_url is match('^https?://[^\s\x27"\\$]+$')
+    fail_msg: Slack 通知の設定が正しくない。vault の Webhook URL と User ID のリストを確認すること（項目は vault.yml.example を参照）
+    quiet: true
+  when: msbs_batch_slack_webhook_url | length > 0
   no_log: true
 
 - name: Validate msbs_batch settings
@@ -97,9 +110,13 @@
         version: main
         update: false
 
-    - name: Write the database URL
+    - name: Write the environment file
       ansible.builtin.copy:
-        content: "NEON_DATABASE_URL='{{ msbs_batch_database_url }}'\n"
+        content: |
+          NEON_DATABASE_URL='{{ msbs_batch_database_url }}'
+          BATTLE_RESULT_SLACK_WEBHOOK_URL='{{ msbs_batch_slack_webhook_url }}'
+          BATTLE_RESULT_NOTIFY_USER_IDS='{{ msbs_batch_notify_user_ids | join(',') }}'
+          FRONTEND_BASE_URL='{{ msbs_batch_frontend_base_url }}'
         dest: "{{ msbs_batch_repo_dir }}/backend/.env"
         mode: "0600"
       no_log: true

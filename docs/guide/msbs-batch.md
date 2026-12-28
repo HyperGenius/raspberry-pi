@@ -44,6 +44,23 @@ systemctl list-timers msbs-batch.timer   # 次の実行時刻
 
 録画に影響しそうなら、`msbs_batch_schedule` で時刻をずらす。画面のカウントダウンは 21:00 のまま変わらない。
 
+## バトル結果を Slack に通知する
+
+vault に 2 つの項目を足して、role を実行する。値の取得方法は `vault.yml.example` を参照。
+
+```sh
+ansible-vault edit inventories/home/vault.yml      # vault_msbs_batch_slack_webhook_url と vault_msbs_batch_notify_user_ids を追加
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags msbs_batch --ask-vault-pass
+```
+
+次にバトルを処理したときから届く。すぐ確かめるなら、エントリーしてから `sudo systemctl start msbs-batch` を実行する（21:00 を待たずに、本番のバトルを処理する）。
+
+```sh
+journalctl -u msbs-batch --no-pager | grep Slack   # 「バトル結果を Slack に通知しました」
+```
+
+やめるときは、vault の 2 つの項目を消して role を実行する。
+
 ## 止める
 
 - 一時的に止める: `sudo systemctl stop msbs-batch.timer`（Ansible の実行か、Pi の再起動で有効に戻る）
@@ -57,4 +74,5 @@ systemctl list-timers msbs-batch.timer   # 次の実行時刻
 |---|---|
 | `Required uv version ... does not match` | msbs-next が uv を上げた。[spec](../spec/msbs-batch.md) のとおり `msbs_batch_uv_version` と `msbs_batch_uv_sha256` を直す |
 | `main ブランチではありません` / `Not possible to fast-forward` | クローンを手で変えた。`/var/lib/msbs-batch/msbs-next` を消して、role を実行する |
+| `Slack に通知できませんでした` / `Slack がエラーを返しました` | バトルの結果は保存されている。404 なら Webhook が無効なので、発行し直して vault を直す |
 | `Failed to upload analysis log` | 問題ない。解析用のログを GCS に保存しないため、バトルを処理するたびに出る |

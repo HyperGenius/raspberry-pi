@@ -27,6 +27,12 @@ vault_anthropic_api_key: "sk-ant-..."
 
 # msbs-next（roles/msbs_batch）の本番 DB（Neon）の接続文字列。msbs-next の backend/.env の NEON_DATABASE_URL と同じ値
 vault_msbs_batch_database_url: "postgresql://user:password@host/dbname?sslmode=require"
+# 同じバッチの、バトル結果の Slack 通知（任意）。使わないなら 2 つとも書かない
+#   Webhook URL: Slack アプリの Incoming Webhooks で発行する
+#   User ID: Clerk のダッシュボード（本番）の Users か、バッチのログの「報酬付与 (user_...)」で確かめる
+vault_msbs_batch_slack_webhook_url: "https://hooks.slack.com/services/XXX/YYY/ZZZ"
+vault_msbs_batch_notify_user_ids:
+  - user_xxxxxxxx
 
 # Grafana Cloud（roles/alloy）の Prometheus の remote_write の送信先と認証。group_vars/monitoring から参照する
 #   URL・ユーザー: grafana.com の My Account → スタック → Prometheus の「Details」の Remote Write Endpoint・Username / Instance ID
