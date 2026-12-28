@@ -2,6 +2,13 @@
 # msbs-next の本番 DB（Neon）の接続文字列。vault に置く
 msbs_batch_database_url: "{{ vault_msbs_batch_database_url }}"
 
+# バトル結果の Slack 通知。vault に項目がなければ通知しない
+msbs_batch_slack_webhook_url: "{{ vault_msbs_batch_slack_webhook_url | default('') }}"
+# 結果を通知するユーザー（Clerk の User ID）のリスト
+msbs_batch_notify_user_ids: "{{ vault_msbs_batch_notify_user_ids | default([]) }}"
+# 通知に載せるリンクの先頭
+msbs_batch_frontend_base_url: https://msbs-next.liber-biz.com
+
 # 毎日の実行。最初は false のまま導入し、手動で実行して処理時間とメモリを確かめてから true にする
 msbs_batch_timer_enabled: false
 # systemd の OnCalendar の書式。msbs-next の画面のカウントダウンと同じ時刻にする
