@@ -3,6 +3,7 @@ paths:
   - "roles/alloy/**"
   - "roles/plex/**"
   - "roles/article_summary/**"
+  - "roles/msbs_batch/**"
   - "inventories/**/monitoring/**"
   - "scripts/**"
   - "windows/alloy/**"
@@ -18,6 +19,7 @@ paths:
 | `copy_recordings_*`（`reason` の値を含む） | `scripts/Copy-Recordings.ps1`（Windows） |
 | `plex_cleanup_*` | `roles/plex` の `plex-cleanup` |
 | `article_summary_*` | `roles/article_summary` の `article-summary-metrics` |
+| `msbs_batch_*` | `roles/msbs_batch` の `msbs-batch-metrics` |
 | `compose_container_*` | `roles/alloy` の `compose-metrics` |
 | `node_*` | `roles/alloy` の Alloy（`alloy_collectors`） |
 

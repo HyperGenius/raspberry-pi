@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""msbs-batch.service の結果を、Alloy の textfile コレクタが読むファイルに書く（roles/msbs_batch）。
+
+systemd の ExecStopPost で、root として実行する。バッチの外で動くので、タイムアウトやメモリ不足でも結果が残る。
+結果は systemd の環境変数（SERVICE_RESULT・EXIT_CODE・EXIT_STATUS）で受け取る。
+環境変数がなければ（Ansible からの実行）、timer の状態だけを更新し、実行の結果は前の値を残す。
+"""
+
+import argparse
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+LAST_RUN = "msbs_batch_last_run_timestamp_seconds"
+LAST_SUCCESS_TIME = "msbs_batch_last_success_timestamp_seconds"
+LAST_SUCCESS = "msbs_batch_last_success"
+LAST_DURATION = "msbs_batch_last_duration_seconds"
+TIMER_ENABLED = "msbs_batch_timer_enabled_timestamp_seconds"
+HELP = {
+    LAST_RUN: "Unix time when the last run ended",
+    LAST_SUCCESS_TIME: "Unix time when the last successful run ended",
+    LAST_SUCCESS: "1 if the last run finished without an error, otherwise 0",
+    LAST_DURATION: "Duration of the last run in seconds",
+    TIMER_ENABLED: "Unix time when the timer was enabled (0 if it is disabled)",
+}
+
+
+def read_text(path):
+    """前回までに書いた内容。ファイルは tmpfs にあるので、OS の再起動の後はない。"""
+    try:
+        return path.read_text()
+    except FileNotFoundError:
+        return ""
+
+
+def timer_enabled_since(link):
+    """timer を有効にした時刻（systemctl enable が作るリンクの更新時刻）。無効なら 0。"""
+    try:
+        return int(link.lstat().st_mtime)
+    except FileNotFoundError:
+        return 0
+
+
+def run_duration(unit):
+    """unit の実行を始めてからの秒数。時刻合わせの影響を受けないよう、起動からの時間で計算する。"""
+    started = subprocess.run(
+        ["systemctl", "show", "--property=InactiveExitTimestampMonotonic", "--value", unit],
+        check=True, capture_output=True, text=True, timeout=30,
+    ).stdout
+    return max(0, round(time.clock_gettime(time.CLOCK_MONOTONIC) - int(started) / 1_000_000))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--output", type=pathlib.Path, required=True, help="書き出す .prom ファイル")
+    parser.add_argument("--unit", required=True, help="処理時間を調べる unit")
+    parser.add_argument("--timer-link", type=pathlib.Path, required=True, help="timer が有効なときにあるリンク")
+    args = parser.parse_args()
+
+    previous = read_text(args.output)
+    values = {name: int(value) for name, value in re.findall(r"^(\w+) (\d+)$", previous, re.MULTILINE) if name in HELP}
+    # 系列をなくすと、アラートの last_over_time が古い値を見続けるので、無効でも 0 を書く
+    values[TIMER_ENABLED] = timer_enabled_since(args.timer_link)
+    if "SERVICE_RESULT" in os.environ:
+        now = int(time.time())
+        # systemctl stop で止めたときも SERVICE_RESULT は success になるので、終了コードも見る
+        success = (os.environ["SERVICE_RESULT"], os.environ.get("EXIT_CODE"), os.environ.get("EXIT_STATUS")) == (
+            "success", "exited", "0")
+        values[LAST_RUN] = now
+        values[LAST_SUCCESS] = int(success)
+        if success:
+            values[LAST_SUCCESS_TIME] = now
+        try:
+            values[LAST_DURATION] = run_duration(args.unit)
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            # 処理時間がわからなくても、成否は必ず書く
+            values.pop(LAST_DURATION, None)
+            print(f"WARN 処理時間がわからない: {type(e).__name__}: {e}", file=sys.stderr)
+
+    lines = []
+    for name, help_text in HELP.items():
+        if name in values:
+            lines += [f"# HELP {name} {help_text}.", f"# TYPE {name} gauge", f"{name} {values[name]}"]
+    content = "\n".join(lines) + "\n"
+    if content == previous:
+        return
+    # compose-metrics（roles/alloy）と共有する tmpfs のディレクトリ。OS の起動の直後は、まだないことがある
+    args.output.parent.mkdir(mode=0o755, exist_ok=True)
+    # 書きかけのファイルを読まれないよう、同じディレクトリに書いてから置き換える
+    with tempfile.NamedTemporaryFile("w", dir=args.output.parent, prefix=".msbs-batch.", delete=False) as f:
+        f.write(content)
+    os.chmod(f.name, 0o644)
+    os.replace(f.name, args.output)
+    print(f"updated {args.output}")  # Ansible の changed の判定に使う
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError) as e:
+        sys.exit(f"メトリクスを書けない: {type(e).__name__}: {e}")

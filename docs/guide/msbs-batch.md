@@ -63,11 +63,25 @@ journalctl -u msbs-batch --no-pager | grep Slack   # 「バトル結果を Slack
 
 ## 止める
 
-- 一時的に止める: `sudo systemctl stop msbs-batch.timer`（Ansible の実行か、Pi の再起動で有効に戻る）
-- 止めたままにする: `msbs_batch_timer_enabled: false` にして role を実行する
+- 一時的に止める: `sudo systemctl stop msbs-batch.timer`（Ansible の実行か、Pi の再起動で有効に戻る）。30 時間成功しないと Slack に通知される
+- 止めたままにする: `msbs_batch_timer_enabled: false` にして role を実行する。失敗・未実行の通知も止まる
+
+## 失敗の通知を確認する
+
+role を実行し、Terraform を適用（[setup-monitoring.md](setup-monitoring.md)）した後に確かめる。
+
+Pi で、始まった直後に止めて失敗させる。バトルの処理が始まる前に止まる。
+
+```sh
+sudo systemctl start --no-block msbs-batch && sleep 1 && sudo systemctl stop msbs-batch
+cat /run/compose-metrics/msbs_batch.prom   # msbs_batch_last_success 0
+```
+
+5 分ほどで Slack に「定期バトルの失敗」が届く。次に成功すると解決の通知が届く。すぐ確かめるなら `sudo systemctl start msbs-batch` を実行する（21:00 を待たずに、本番のバトルを処理する）。
 
 ## 失敗したとき
 
+失敗すると、Slack に「定期バトルの失敗」が届く。
 `journalctl -u msbs-batch` で原因を見る（ログは再起動で消える）。直したら `sudo systemctl start msbs-batch` で実行し直せる。
 
 | ログ | 対応 |

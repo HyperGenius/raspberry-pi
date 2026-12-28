@@ -11,6 +11,8 @@
 | `/var/lib/msbs-batch/msbs-next/backend/.env` | DB の接続文字列と Slack 通知の設定（`msbs-batch` の `0600`）。role が全体を書き込むので、手で足した行は消える |
 | `/var/lib/msbs-batch/uv-<バージョン>/`・`.local/bin/uv` | uv と、そのリンク |
 | `/etc/systemd/system/msbs-batch.{service,timer}` | 毎日の実行 |
+| `/usr/local/libexec/msbs-batch-metrics` | 実行の結果と timer の状態を、下のメトリクスに書く（`ExecStopPost`。失敗・タイムアウト・メモリ不足でも動く） |
+| `/run/compose-metrics/msbs_batch.prom` | メトリクス（Alloy の textfile コレクタが読む。tmpfs） |
 
 | 変数 | 既定 | 内容 |
 |---|---|---|
@@ -18,7 +20,7 @@
 | `msbs_batch_slack_webhook_url` | `vault_msbs_batch_slack_webhook_url`（なければ空） | バトル結果を送る Slack の Webhook URL。空なら通知しない |
 | `msbs_batch_notify_user_ids` | `vault_msbs_batch_notify_user_ids`（なければ空） | 結果を通知するユーザー（Clerk の User ID）のリスト |
 | `msbs_batch_frontend_base_url` | `https://msbs-next.liber-biz.com` | 通知に載せるリンクの先頭 |
-| `msbs_batch_timer_enabled` | `false` | 毎日の実行。`false` にすると timer を止める（手動の実行はできる） |
+| `msbs_batch_timer_enabled` | `false` | 毎日の実行。`false` にすると timer を止め、失敗・未実行の通知も止める（手動の実行はできる） |
 | `msbs_batch_schedule` | `*-*-* 21:00:00 Asia/Tokyo` | 実行する時刻（systemd の `OnCalendar`）。msbs-next の画面のカウントダウンと同じ時刻 |
 | `msbs_batch_timeout` | `1h` | 実行時間の上限 |
 | `msbs_batch_uv_version` / `msbs_batch_uv_sha256` | `0.8.20` / … | uv のバージョンと、配布ファイルの SHA-256 |
@@ -32,7 +34,17 @@
 - 名前解決がときどき失敗するため、role のダウンロードとクローン、`run.sh` の `git pull` と DB への接続は、失敗すると数分のあいだ繰り返す。バトルの処理は繰り返さない
 - 書き込めるのは `/var/lib/msbs-batch` だけ
 - 電源が切れていて逃した回は、次の起動時に実行する（`Persistent=true`）
-- 失敗しても、エントリーは DB に残り、次の実行で処理される。失敗は Slack に通知しない
-- Slack に送るのは、処理したバトルの結果だけ。文面と送る条件は msbs-next の `docs/features/battle-result-notification.md` にある。送信に失敗しても、結果は保存され、再送はしない
+- 失敗しても、エントリーは DB に残り、次の実行で処理される
+- 失敗したときと、30 時間成功していないときは、Slack に通知する（条件は [grafana-cloud.md](grafana-cloud.md)）。エントリーがない日は成功として扱う
+- メトリクスの書き出しだけは root で動かす（`ExecStopPost=+`）。書き込み先の `/run/compose-metrics` は root のもので、ほかの role と共有しているため。`RuntimeDirectory=` は所有者を `msbs-batch` に変えてしまうので使わない
+- msbs-next が Slack に送るのは、処理したバトルの結果だけ。文面と送る条件は msbs-next の `docs/features/battle-result-notification.md` にある。送信に失敗しても、結果は保存され、再送はしない
 - **ほかの場所で同時に実行しない**（Mac の launchd、msbs-next の GitHub Actions の手動実行）。同じバトルを二重に処理する恐れがある
 - ログは journald（RAM 上）にだけ残り、再起動で消える
+
+| メトリクス | 内容 |
+|---|---|
+| `msbs_batch_last_run_timestamp_seconds` | 最後の実行が終わった時刻 |
+| `msbs_batch_last_success_timestamp_seconds` | 最後に成功した時刻。再起動の後は、次に成功するまで出ない |
+| `msbs_batch_last_success` | 最後の実行の成否（成功は 1、失敗は 0）。`systemctl stop` で途中で止めた場合も 0 |
+| `msbs_batch_last_duration_seconds` | 最後の実行の処理時間 |
+| `msbs_batch_timer_enabled_timestamp_seconds` | timer を有効にした時刻。無効なら 0。実行のたびと、role の実行時に書く |

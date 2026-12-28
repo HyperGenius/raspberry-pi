@@ -370,3 +370,26 @@ variable "article_summary_no_run_for" {
     error_message = "article_summary_no_run_for は数字 + m / h にすること（例: 30h）。"
   }
 }
+
+# ---- msbs-next の定期バトル（roles/msbs_batch の msbs-batch-metrics が書き出す msbs_batch_*）----
+variable "msbs_batch_failed_for" {
+  description = "msbs-batch の最後の実行が失敗（タイムアウト・メモリ不足を含む）の状態がこの時間続いたら通知する"
+  type        = string
+  default     = "5m"
+
+  validation {
+    condition     = can(regex("^[0-9]+[smh]$", var.msbs_batch_failed_for))
+    error_message = "msbs_batch_failed_for は数字 + s / m / h にすること（例: 5m）。"
+  }
+}
+
+variable "msbs_batch_no_success_for" {
+  description = "msbs-batch（毎日 1 回）の最後の成功（または timer の有効化）からこの時間経っても成功しなければ通知する"
+  type        = string
+  default     = "30h"
+
+  validation {
+    condition     = can(regex("^[0-9]+[mh]$", var.msbs_batch_no_success_for))
+    error_message = "msbs_batch_no_success_for は数字 + m / h にすること（例: 30h）。"
+  }
+}

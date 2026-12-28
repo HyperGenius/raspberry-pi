@@ -9,4 +9,16 @@ msbs_batch_script: "{{ msbs_batch_repo_dir }}/backend/scripts/local_batch/run.sh
 msbs_batch_uv_bin_dir: "{{ msbs_batch_home }}/.local/bin"
 msbs_batch_uv_download_dir: "{{ msbs_batch_home }}/uv-{{ msbs_batch_uv_version }}"
 
+# 実行の結果を書き出すスクリプト（ExecStopPost）と、Alloy の textfile コレクタが読むファイル（ディレクトリは roles/alloy の alloy_compose_metrics_dir）
+msbs_batch_metrics_script: /usr/local/libexec/msbs-batch-metrics
+msbs_batch_metrics_file: /run/compose-metrics/msbs_batch.prom
+msbs_batch_metrics_command:
+  - "{{ msbs_batch_metrics_script }}"
+  - --output
+  - "{{ msbs_batch_metrics_file }}"
+  - --unit
+  - msbs-batch.service
+  - --timer-link
+  - /etc/systemd/system/timers.target.wants/msbs-batch.timer
+
 msbs_batch_units: [msbs-batch.service, msbs-batch.timer]

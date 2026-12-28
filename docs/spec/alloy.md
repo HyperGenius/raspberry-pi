@@ -40,7 +40,7 @@ Grafana Cloud の準備と導入の手順は [guide/setup-monitoring.md](../guid
 - USB のマウントは待たない（USB が外れても、SD カードの容量・温度などは送り続ける）
 - サービス（unit）の状態は `systemd` コレクタで送る。`unit_include` で `alloy_compose_units` だけに絞る（全 unit を送ると系列が増えるため、`alloy_collectors` には `systemd`・`textfile` を入れない）
 - unit は `Type=oneshot` + `RemainAfterExit=yes` なので、起動後にコンテナが落ちても active のまま。そのため、コンテナの状態は `compose-metrics` で別に送る。各 unit の `WorkingDirectory` で `docker compose config` を実行して動いているべきコンテナを決め、`docker container inspect` の状態と合わせて書き出す。compose down で削除されたコンテナや、Docker が止まっているときも 0（動いていない）になる。失敗したときはファイルを更新しない（Grafana の「コンテナの状態を取得できない」で通知される）
-- textfile コレクタは `/run/compose-metrics`（`alloy_compose_metrics_dir`）の `*.prom` を全部読む。`roles/plex` の `plex-cleanup` と `roles/article_summary` もここに `plex_cleanup.prom`・`article_summary.prom` を書く（1 日 1 回）。「コンテナの状態を取得できない」は `node_textfile_mtime_seconds` の最新を見るので、これらの更新の直後（数分）は、`compose.prom` が止まっていても検知が遅れる
+- textfile コレクタは `/run/compose-metrics`（`alloy_compose_metrics_dir`）の `*.prom` を全部読む。`roles/plex` の `plex-cleanup`、`roles/article_summary`、`roles/msbs_batch` もここに `plex_cleanup.prom`・`article_summary.prom`・`msbs_batch.prom` を書く（1 日 1 回）。「コンテナの状態を取得できない」は `node_textfile_mtime_seconds` の最新を見るので、これらの更新の直後（数分）は、`compose.prom` が止まっていても検知が遅れる
 - `compose-metrics` は 1 回あたり CPU を約 1 秒使う（大半は `docker compose config`）。rpi-01 では送る系列が約 40 増えた（unit 15・コンテナ 15・ほか）
 - exporter はマウント先を除外の正規表現でしか絞れないため、`prometheus.relabel` で `alloy_filesystem_mount_points` 以外の `node_filesystem_*` を捨てる（`/run`・`/tmp`・`/boot/firmware` などは送らない）
 - 匿名の利用統計の送信（`--disable-reporting`）は無効にしている
