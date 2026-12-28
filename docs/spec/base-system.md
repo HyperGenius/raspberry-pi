@@ -184,7 +184,7 @@ Raspberry Pi 4 には RTC がないため、起動直後の時刻は前回保存
 - 時刻の保存の間隔は 5 分のままにする。書き込みは clock ファイルの mtime の更新だけなので、SD カードへの影響は小さい。起動直後のずれは主に電源を切っていた時間で決まり、間隔を短くしてもあまり縮まらない。録画系の unit は同期を待ってから起動するため、このずれの影響を受けない
 - 起動時の同期待ち: `systemd-time-wait-sync.service` が同期まで終わらず、`time_sync_wait_units` の unit はその後（`time-sync.target` の後）に起動する
   - `epgstation.service`（Mirakurun・DB・EPGStation の compose）を待たせる
-  - `docker.service` も待たせる。電源が落ちた後は、`compose down` されずに残ったコンテナ（`restart: unless-stopped`）を、dockerd が `epgstation.service` より先に起動するため。そのため sftpgo・plex・freshrss の起動も同期まで待つ（2026-10-11 の起動では、Docker の起動から同期まで約 7 秒）
+  - `docker.service` も待たせる。電源が落ちた後は、`compose down` されずに残ったコンテナ（`restart: unless-stopped`）を、dockerd が `epgstation.service` より先に起動するため。そのため sftpgo・plex・freshrss・silverbullet の起動も同期まで待つ（2026-10-11 の起動では、Docker の起動から同期まで約 7 秒）
   - OnCalendar の timer（`apt-daily.timer` など）は、systemd が自動で `time-sync.target` の後にする
 - NTP サーバーにつながらないときは、`time_sync_wait_timeout`（既定 2 分）で待つのをやめる。`systemd-time-wait-sync.service` は failed になり、待っていた unit は同期前の時刻で起動する（起動が止まり続けることはない）
 - unit の drop-in は `daemon-reload` だけで反映する（`After=` は起動時にだけ効くため、unit は再起動しない。録画中でも実行できる）。unit がまだなくてもよい。`time_sync_wait_units` から外した unit の drop-in は削除する

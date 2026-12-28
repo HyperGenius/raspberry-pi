@@ -1,0 +1,20 @@
+# {{ ansible_managed }}
+# SilverBullet（docker compose）。データは Docker の volume に置くので、USB のマウントは待たない
+[Unit]
+Description=SilverBullet (docker compose)
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory={{ silverbullet_dir }}
+# 初期設定が済んでいなければ起動しない（空の volume で起動すると、誰でも管理者になれる初期設定の画面を LAN に出してしまう）
+ExecStartPre=/usr/bin/test -s {{ silverbullet_volume_path }}/users.json
+# イメージは Ansible が取得する（起動時にネットワークに依存しない）
+ExecStart=/usr/bin/docker compose up --detach --wait --pull never --remove-orphans
+ExecStop=/usr/bin/docker compose down
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

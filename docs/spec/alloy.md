@@ -22,7 +22,7 @@ Grafana Cloud の準備と導入の手順は [guide/setup-monitoring.md](../guid
 | `alloy_scrape_interval` | `60s` | 収集の間隔（Grafana Cloud の 1 DPM に合わせる。短くしない） |
 | `alloy_collectors` | `cpu`, `meminfo`, `loadavg`, `filesystem`, `thermal_zone`, `hwmon`, `uname` | 有効にするコレクタ（ほかは無効） |
 | `alloy_filesystem_mount_points` | `/`, `/var/lib/docker`, `/mnt/data`, `/mnt/share` | 容量を送るマウント先（SD カードの p2・p3 と USB） |
-| `alloy_compose_units` | `[]`（`group_vars/monitoring` で、ホストが所属する sftpgo / epgstation / plex / freshrss グループから決める） | docker compose を起動する unit。空でなければ `systemd`・`textfile` コレクタを加える |
+| `alloy_compose_units` | `[]`（`group_vars/monitoring` で、ホストが所属する sftpgo / epgstation / plex / freshrss / silverbullet グループから決める） | docker compose を起動する unit。空でなければ `systemd`・`textfile` コレクタを加える |
 
 | 見たいもの | メトリクス |
 |---|---|

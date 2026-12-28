@@ -19,6 +19,9 @@ vault_epgstation_db_password: "your-db-password"
 vault_freshrss_password: "your-login-password"
 vault_freshrss_api_password: "your-api-password"
 
+# SilverBullet（roles/silverbullet）の管理者のパスワード。8 文字以上。最初の初期設定のときにだけ使われる
+vault_silverbullet_password: "your-silverbullet-password"
+
 # Claude の API キー（roles/article_summary）。Claude Console（https://platform.claude.com/）の API keys で作る
 vault_anthropic_api_key: "sk-ant-..."
 

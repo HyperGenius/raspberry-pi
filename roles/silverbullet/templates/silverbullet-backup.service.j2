@@ -1,0 +1,21 @@
+# {{ ansible_managed }}
+# SilverBullet のデータを USB にバックアップする（silverbullet-backup.timer が起動する）。USB がマウントされていなければ実行しない
+[Unit]
+Description=Back up SilverBullet
+Requires=docker.service
+After=docker.service silverbullet.service
+RequiresMountsFor={{ silverbullet_backup_dir }}
+
+[Service]
+Type=oneshot
+ExecStart={{ silverbullet_backup_script }} --container {{ silverbullet_container_name }} --keep {{ silverbullet_backup_keep }} {{ silverbullet_backup_dir }}
+
+# 書き込めるのはバックアップの置き場所だけ
+ProtectSystem=strict
+ReadWritePaths={{ silverbullet_backup_dir }}
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+# 録画・エンコードを邪魔しない
+Nice=10
+IOSchedulingClass=idle

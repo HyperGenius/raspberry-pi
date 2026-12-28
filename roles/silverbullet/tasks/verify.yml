@@ -1,0 +1,27 @@
+---
+# 初期設定が済んでいて、認証なしでは読めないことを確認する（main.yml から実行する）
+- name: Read a space without signing in
+  ansible.builtin.uri:
+    url: "{{ silverbullet_url }}/{{ silverbullet_space }}/.fs"
+    headers:
+      X-Sync-Mode: "true"  # ブラウザの画面へのリダイレクトではなく、API の応答を受け取る
+    follow_redirects: none
+    status_code: [200, 307, 401, 404]
+  register: silverbullet_anonymous
+
+- name: Read the settings of the spaces
+  ansible.builtin.slurp:
+    src: "{{ silverbullet_volume_path }}/spaces.json"
+  register: silverbullet_spaces_file
+
+- name: Fail unless every space requires signing in
+  ansible.builtin.assert:
+    that:
+      - silverbullet_anonymous.status == 401
+      - silverbullet_spaces | rejectattr('access', 'equalto', 'none') | list | length == 0
+    fail_msg: >-
+      認証なしで読めるスペースがあるか、スペース /{{ silverbullet_space }}/ がない（認証なしの応答: {{ silverbullet_anonymous.status }}、
+      スペース: {{ silverbullet_spaces | map(attribute='name') | join(', ') }}）。Dashboard でスペースの設定を確認すること
+    quiet: true
+  vars:
+    silverbullet_spaces: "{{ (silverbullet_spaces_file.content | b64decode | from_json).values() | list }}"
