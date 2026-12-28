@@ -1,0 +1,23 @@
+# {{ ansible_managed }}
+# msbs-next の定期バトルを処理する（msbs-batch.timer が起動する）
+[Unit]
+Description=Run the msbs-next battle batch
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User={{ msbs_batch_user }}
+ExecStart=/bin/bash {{ msbs_batch_script }}
+TimeoutStartSec={{ msbs_batch_timeout }}
+# 書き込めるのは、クローンと uv のデータがあるホームだけ
+ProtectSystem=strict
+ReadWritePaths={{ msbs_batch_home }}
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+# 録画・視聴を邪魔しない。メモリが足りないときは、このバッチを先に止める
+Nice=19
+CPUWeight=10
+IOSchedulingClass=idle
+OOMScoreAdjust=1000

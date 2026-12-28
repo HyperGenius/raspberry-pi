@@ -1,0 +1,12 @@
+---
+msbs_batch_user: msbs-batch
+msbs_batch_home: /var/lib/msbs-batch
+msbs_batch_repo_url: https://github.com/HyperGenius/msbs-next.git
+msbs_batch_repo_dir: "{{ msbs_batch_home }}/msbs-next"
+msbs_batch_script: "{{ msbs_batch_repo_dir }}/backend/scripts/local_batch/run.sh"
+
+# run.sh が PATH に入れるディレクトリ
+msbs_batch_uv_bin_dir: "{{ msbs_batch_home }}/.local/bin"
+msbs_batch_uv_download_dir: "{{ msbs_batch_home }}/uv-{{ msbs_batch_uv_version }}"
+
+msbs_batch_units: [msbs-batch.service, msbs-batch.timer]

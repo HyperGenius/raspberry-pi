@@ -1,0 +1,33 @@
+# msbs-next の定期バトル（roles/msbs_batch）
+
+導入・手動の実行・測定の手順は [guide/msbs-batch.md](../guide/msbs-batch.md)。
+
+オンライン対戦ゲーム [msbs-next](https://github.com/HyperGenius/msbs-next) の定期バトルのバッチを、毎日 21:00 JST に実行する。`msbs_batch` グループのホストに適用する。**本番の DB（Neon）に接続し、結果を書き込む。**
+
+| 構成 | 内容 |
+|---|---|
+| `/var/lib/msbs-batch/` | 専用のユーザー `msbs-batch`（ログイン不可）のホーム。`0700` |
+| `/var/lib/msbs-batch/msbs-next/` | msbs-next のクローン（`main`） |
+| `/var/lib/msbs-batch/msbs-next/backend/.env` | DB の接続文字列（`msbs-batch` の `0600`） |
+| `/var/lib/msbs-batch/uv-<バージョン>/`・`.local/bin/uv` | uv と、そのリンク |
+| `/etc/systemd/system/msbs-batch.{service,timer}` | 毎日の実行 |
+
+| 変数 | 既定 | 内容 |
+|---|---|---|
+| `msbs_batch_database_url` | `vault_msbs_batch_database_url` | DB の接続文字列 |
+| `msbs_batch_timer_enabled` | `false` | 毎日の実行。`false` にすると timer を止める（手動の実行はできる） |
+| `msbs_batch_schedule` | `*-*-* 21:00:00 Asia/Tokyo` | 実行する時刻（systemd の `OnCalendar`）。msbs-next の画面のカウントダウンと同じ時刻 |
+| `msbs_batch_timeout` | `1h` | 実行時間の上限 |
+| `msbs_batch_uv_version` / `msbs_batch_uv_sha256` | `0.8.20` / … | uv のバージョンと、配布ファイルの SHA-256 |
+
+- 処理の内容と実行スクリプト（`backend/scripts/local_batch/run.sh`）は msbs-next にある。`run.sh` は実行のたびに `main` を最新にするので、msbs-next を更新しても Ansible を実行しなくてよい
+- 例外は uv のバージョン。msbs-next は `backend/pyproject.toml` の `required-version` 以外の uv では動かない。**msbs-next で uv を上げたら、`msbs_batch_uv_version` と `msbs_batch_uv_sha256` も直して実行する**
+- Python は、msbs-next が指定するバージョンを uv がホームに入れる。OS の Python は使わない
+- Docker は使わない。`main` が変わるたびにイメージをビルドし直さずに済むため
+- 21:00 は録画と重なるため、CPU とディスクの優先度を最低にする。メモリが足りないときは、カーネルがこのバッチを先に止めるようにする（`OOMScoreAdjust`）
+- 目安: Mac の Docker（arm64）では、1 つのバトル（50 機）に 1〜2 分、メモリは最大で約 730 MB かかった。Pi では測っていない（もっと長くかかるはず）
+- 書き込めるのは `/var/lib/msbs-batch` だけ
+- 電源が切れていて逃した回は、次の起動時に実行する（`Persistent=true`）
+- 失敗しても、エントリーは DB に残り、次の実行で処理される。失敗は Slack に通知しない
+- **ほかの場所で同時に実行しない**（Mac の launchd、msbs-next の GitHub Actions の手動実行）。同じバトルを二重に処理する恐れがある
+- ログは journald（RAM 上）にだけ残り、再起動で消える

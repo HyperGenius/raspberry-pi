@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# msbs-batch.service を毎日実行する（OnCalendar の timer は、systemd が time-sync.target の後にする）
+[Unit]
+Description=Run the msbs-next battle batch (timer)
+
+[Timer]
+OnCalendar={{ msbs_batch_schedule }}
+# 電源が切れていて逃した回を、次の起動時に実行する
+Persistent=true
+
+[Install]
+WantedBy=timers.target

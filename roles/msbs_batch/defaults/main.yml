@@ -1,0 +1,16 @@
+---
+# msbs-next の本番 DB（Neon）の接続文字列。vault に置く
+msbs_batch_database_url: "{{ vault_msbs_batch_database_url }}"
+
+# 毎日の実行。最初は false のまま導入し、手動で実行して処理時間とメモリを確かめてから true にする
+msbs_batch_timer_enabled: false
+# systemd の OnCalendar の書式。msbs-next の画面のカウントダウンと同じ時刻にする
+msbs_batch_schedule: "*-*-* 21:00:00 Asia/Tokyo"
+
+# これより長くかかったら打ち切る（systemd の時間の書式）。処理中だったバトルは次の実行で処理する
+msbs_batch_timeout: 1h
+
+# uv のバージョンと、uv-aarch64-unknown-linux-gnu.tar.gz の SHA-256（GitHub の Releases の .sha256）。
+# msbs-next の backend/pyproject.toml の required-version に合わせる
+msbs_batch_uv_version: 0.8.20
+msbs_batch_uv_sha256: b434851cd94e9e2083bc9a5851f1d13748771726bd2ac30027f820fc134b2104

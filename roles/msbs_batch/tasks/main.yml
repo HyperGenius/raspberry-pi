@@ -1,0 +1,143 @@
+---
+# 実行順序: 設定の検証 → ユーザー → uv → クローン → 接続文字列 → 依存のインストール → systemd ユニット
+- name: Check that the database URL is set
+  ansible.builtin.assert:
+    that:
+      - msbs_batch_database_url is match('^postgres(ql)?://[^\s\x27"\\$]+$')
+    fail_msg: DB の接続文字列がない。vault に vault_msbs_batch_database_url を追加すること（項目は vault.yml.example を参照）
+    quiet: true
+  no_log: true
+
+- name: Validate msbs_batch settings
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['architecture'] == 'aarch64'
+      - msbs_batch_uv_version is match('^[0-9]+\.[0-9]+\.[0-9]+$')
+      - msbs_batch_uv_sha256 is match('^[0-9a-f]{64}$')
+      - msbs_batch_schedule | length > 0
+    fail_msg: 64bit の OS で実行し、uv のバージョンと SHA-256、msbs_batch_schedule を正しく設定すること
+    quiet: true
+
+- name: Check msbs_batch_schedule
+  ansible.builtin.command:
+    argv: [systemd-analyze, calendar, "{{ msbs_batch_schedule }}"]
+  changed_when: false
+  check_mode: false  # 読み取りのみ
+
+# --check で初めて導入する場合は、ユーザーとクローンがまだないので、それを使うタスクを飛ばす
+- name: Check whether the repository is cloned
+  ansible.builtin.stat:
+    path: "{{ msbs_batch_repo_dir }}/.git"
+  register: msbs_batch_repo_stat
+
+- name: Check whether msbs-batch.timer is installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/msbs-batch.timer
+  register: msbs_batch_timer_stat
+
+- name: Create the {{ msbs_batch_user }} user
+  ansible.builtin.user:
+    name: "{{ msbs_batch_user }}"
+    system: true
+    home: "{{ msbs_batch_home }}"
+    shell: /usr/sbin/nologin
+    create_home: true
+
+- name: Restrict access to {{ msbs_batch_home }}
+  ansible.builtin.file:
+    path: "{{ msbs_batch_home }}"
+    state: directory
+    owner: "{{ msbs_batch_user }}"
+    group: "{{ msbs_batch_user }}"
+    mode: "0700"
+
+- name: Install and set up the batch
+  when: not ansible_check_mode or msbs_batch_repo_stat.stat.exists
+  become: true
+  become_user: "{{ msbs_batch_user }}"
+  block:
+    - name: Create the directories for uv
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ msbs_batch_uv_download_dir }}"
+        - "{{ msbs_batch_uv_bin_dir | dirname }}"
+        - "{{ msbs_batch_uv_bin_dir }}"
+
+    - name: Download uv {{ msbs_batch_uv_version }}
+      ansible.builtin.get_url:
+        url: "https://github.com/astral-sh/uv/releases/download/{{ msbs_batch_uv_version }}/uv-aarch64-unknown-linux-gnu.tar.gz"
+        dest: "{{ msbs_batch_uv_download_dir }}/uv.tar.gz"
+        checksum: "sha256:{{ msbs_batch_uv_sha256 }}"
+        mode: "0644"
+
+    - name: Extract uv
+      ansible.builtin.unarchive:
+        src: "{{ msbs_batch_uv_download_dir }}/uv.tar.gz"
+        dest: "{{ msbs_batch_uv_download_dir }}"
+        remote_src: true
+        extra_opts: [--strip-components=1]
+        creates: "{{ msbs_batch_uv_download_dir }}/uv"
+      when: not ansible_check_mode
+
+    - name: Link uv into the PATH of run.sh
+      ansible.builtin.file:
+        src: "{{ msbs_batch_uv_download_dir }}/uv"
+        dest: "{{ msbs_batch_uv_bin_dir }}/uv"
+        state: link
+      when: not ansible_check_mode
+
+    # 更新は、実行のたびに run.sh が行う
+    - name: Clone msbs-next
+      ansible.builtin.git:
+        repo: "{{ msbs_batch_repo_url }}"
+        dest: "{{ msbs_batch_repo_dir }}"
+        version: main
+        update: false
+
+    - name: Write the database URL
+      ansible.builtin.copy:
+        content: "NEON_DATABASE_URL='{{ msbs_batch_database_url }}'\n"
+        dest: "{{ msbs_batch_repo_dir }}/backend/.env"
+        mode: "0600"
+      no_log: true
+
+    # 最初の実行で、Python と依存のダウンロードに時間を使わないようにする
+    - name: Install Python and the dependencies
+      ansible.builtin.command:
+        argv: ["{{ msbs_batch_uv_bin_dir }}/uv", sync, --locked, --no-dev]
+        chdir: "{{ msbs_batch_repo_dir }}/backend"
+        creates: "{{ msbs_batch_repo_dir }}/backend/.venv/bin/python"
+
+    # DB には接続しない
+    - name: Check that uv and the dependencies work
+      ansible.builtin.command:
+        argv: ["{{ msbs_batch_uv_bin_dir }}/uv", run, --locked, --no-dev, --no-sync, python, -c, "import numpy, psycopg2, sqlmodel"]
+        chdir: "{{ msbs_batch_repo_dir }}/backend"
+      changed_when: false
+      when: not ansible_check_mode
+
+# ---- systemd ユニット ----
+- name: Install the systemd units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    mode: "0644"
+  loop: "{{ msbs_batch_units }}"
+  register: msbs_batch_unit_files
+
+# timer を起動する前に、unit の変更を反映する（handler だとプレイの最後になる）
+- name: Reload systemd for msbs-batch
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: msbs_batch_unit_files is changed and not ansible_check_mode
+
+# --check で初めて導入する場合は、ユニットがまだないので操作しない
+- name: Set the state of msbs-batch.timer
+  ansible.builtin.systemd_service:
+    name: msbs-batch.timer
+    enabled: "{{ msbs_batch_timer_enabled | bool }}"
+    state: "{{ 'started' if msbs_batch_timer_enabled | bool else 'stopped' }}"
+  when: not ansible_check_mode or msbs_batch_timer_stat.stat.exists

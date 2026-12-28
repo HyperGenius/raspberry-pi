@@ -23,7 +23,7 @@ Mac で実行する。初めて使うときは、先に [Raspberry Pi の準備]
 ```sh
 ansible-galaxy collection install -r requirements.yml
 
-# 全台（sftpgo・epgstation・freshrss・silverbullet・monitoring グループのホストがあるため vault のパスワードが必要）
+# 全台（sftpgo・epgstation・freshrss・silverbullet・msbs_batch・monitoring グループのホストがあるため vault のパスワードが必要）
 ansible-playbook playbooks/site.yml --ask-vault-pass
 
 # 特定のホストだけ
@@ -47,6 +47,7 @@ ansible-playbook playbooks/site.yml --limit rpi-01 --tags docker
 | チャンネルスキャン、Plex の登録、視聴済みの自動削除 | [tv.md](docs/guide/tv.md) |
 | 記事の仕分け、フィードの追加、復元、Claude の API キーの更新 | [rss.md](docs/guide/rss.md) |
 | メモを Claude Code と共同編集する、`sb` を入れる、復元 | [silverbullet.md](docs/guide/silverbullet.md) |
+| msbs-next の定期バトルを動かす、止める、処理時間とメモリを測る | [msbs-batch.md](docs/guide/msbs-batch.md) |
 
 ## 仕様（docs/spec）
 
@@ -61,6 +62,7 @@ ansible-playbook playbooks/site.yml --limit rpi-01 --tags docker
 | `rss_embedding`（記事の埋め込み） | [rss-embedding.md](docs/spec/rss-embedding.md) |
 | `article_summary`（記事の要約） | [article-summary.md](docs/spec/article-summary.md) |
 | `silverbullet`（共同編集のメモ） | [silverbullet.md](docs/spec/silverbullet.md) |
+| `msbs_batch`（msbs-next の定期バトル） | [msbs-batch.md](docs/spec/msbs-batch.md) |
 | `alloy`（メトリクスの収集） | [alloy.md](docs/spec/alloy.md) |
 | `terraform/grafana-cloud`（ダッシュボード・アラート） | [grafana-cloud.md](docs/spec/grafana-cloud.md) |
 | `scripts/` `windows/`（Windows PC） | [windows-scripts.md](docs/spec/windows-scripts.md) |
