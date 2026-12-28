@@ -77,5 +77,5 @@ plex_cleanup_dry_run: false
 # 記事の要約（roles/article_summary）に使う Claude の API キーの期限。vault のキーを更新したら、必ず一緒に直す（期限のないキーなら空）
 article_summary_api_key_expires_on: "2027-01-26"
 
-# msbs-next の定期バトル（roles/msbs_batch）。手動で実行して、処理時間とメモリを確かめたら true にする
-msbs_batch_timer_enabled: false
+# msbs-next の定期バトル（roles/msbs_batch）。手動の実行で処理時間（約 7 分）とメモリ（約 670 MB）を確かめたので、毎日実行する
+msbs_batch_timer_enabled: true
