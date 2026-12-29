@@ -2,7 +2,7 @@
 
 準備・適用・通知の確認・サイレンスの手順は [guide/setup-monitoring.md](../guide/setup-monitoring.md)。
 
-roles/alloy が送るメトリクスのダッシュボードとアラートを、Grafana Cloud に [Terraform の Grafana プロバイダ](https://registry.terraform.io/providers/grafana/grafana/latest/docs)で作る。容量不足・高温・メモリ不足・低電圧・Pi の停止・USB ストレージの未マウント・サービスとコンテナの停止、Plex の視聴済み削除の未実行・失敗、Windows の Copy-Recordings の未実行・失敗を Slack に通知する。Ansible の `grafana.grafana` コレクションにはアラートルールのモジュールがないため、Terraform を使う（`terraform plan` で差分を確認でき、コードから消したリソースは Grafana Cloud からも消える）。
+roles/alloy が送るメトリクスのダッシュボードとアラートを、Grafana Cloud に [Terraform の Grafana プロバイダ](https://registry.terraform.io/providers/grafana/grafana/latest/docs)で作る。容量不足・高温・メモリ不足・低電圧・Pi の停止・USB ストレージの未マウント・サービスとコンテナの停止、Plex の視聴済み削除の未実行・失敗、msbs-next の定期バトルの失敗・未実行、Windows の Copy-Recordings の未実行・失敗を Slack に通知する。Ansible の `grafana.grafana` コレクションにはアラートルールのモジュールがないため、Terraform を使う（`terraform plan` で差分を確認でき、コードから消したリソースは Grafana Cloud からも消える）。
 
 | リソース | 内容 |
 |---|---|
@@ -45,6 +45,8 @@ roles/alloy が送るメトリクスのダッシュボードとアラートを�
 | Claude の API キーが無効 | 記事の要約の最後の実行で、API がキーを拒否した（401。`article_summary_last_auth_error` が 1）状態が 5 分続く。次の実行で成功すると解決する | `article_summary_failed_for` |
 | 記事の要約の失敗 | 最後の実行が 401 以外で失敗（`article_summary_last_success` が 0。残高の不足・障害など）の状態が 5 分続く。次の実行で成功すると解決する | `article_summary_failed_for` |
 | 記事の要約が実行されていない | 最後の実行（`article_summary_last_run_timestamp_seconds`）から 30 時間経った（timer の停止・Pi の停止。一度も実行されていなければ検知できない） | `article_summary_no_run_for` |
+| 定期バトルの失敗 | msbs-next の定期バトルの最後の実行が失敗（`msbs_batch_last_success` が 0。タイムアウト・メモリ不足を含む）の状態が 5 分続く。次の実行で成功すると解決する | `msbs_batch_failed_for` |
+| 定期バトルが成功していない | 最後の成功（`msbs_batch_last_success_timestamp_seconds`）と timer を有効にした時刻の、遅いほうから 30 時間経った（timer の停止・Pi の停止）。最後の実行が失敗している間は「定期バトルの失敗」だけを通知する | `msbs_batch_no_success_for` |
 | Copy-Recordings が実行されていない | 最後の実行から 26 時間経った（タスクスケジューラ・PC・Alloy の停止） | `copy_recordings_no_run_for` |
 | Copy-Recordings の成功が続いていない | 実行はされているが、最後の成功から 48 時間経った（成功したことがない場合を含む） | `copy_recordings_no_success_for` |
 | Copy-Recordings の失敗 | `reason` が `config` / `epgstation` / `auth` / `failed` / `delete_stopped` の状態が 30 分続く（`recording` は異常ではない） | `copy_recordings_failed_for` |
@@ -67,6 +69,7 @@ roles/alloy が送るメトリクスのダッシュボードとアラートを�
 - 「マウントされていない」は、同じ期間にそのホストの `node_uname_info` が届いているときだけ発火する。同じ scrape のサンプルなので、Pi 全体が止まったときは「メトリクスが届かない」だけが通知される。「コンテナの状態を取得できない」も、2 分以内に届いた値だけで判定し、Pi の停止とは重複させない
 - USB が外れると、マウント → unit（`RequiresMountsFor`）→ コンテナの順に止まる。「コンテナの停止」は unit が active のときだけ判定し、unit の停止は「サービスの停止」で通知する（起動中の activating はどちらも通知しない）
 - Copy-Recordings のルールは `instance`（PC 名）を一覧にせず、届いているものを対象にする。最後の実行・成功の時刻は `max_over_time(...[7d])` で見るため、Alloy が止まって系列が消えても未実行を通知できる（PC を一度も送っていない場合は検知できない）。「成功が続いていない」は、実行されているときだけ判定し、「実行されていない」と重複させない。`recording` の後にタスクスケジューラの再試行で `ok` になれば「失敗」は発火しないか解決する
+- 定期バトルのルールは、`msbs_batch_timer_enabled: false` で止めている間（`msbs_batch_timer_enabled_timestamp_seconds` が 0）は通知しない。`systemctl stop` で一時的に止めただけなら通知する。Pi の再起動でメトリクスが消えても、最後の値を 7 日前まで見るので、再起動だけでは通知しない
 - 高温によるスロットリング（85℃ から）は、その手前の「CPU の高温」で通知する
 - アラートはフォルダと名前でまとめて（`group_by`）、30 秒待ってから送る
 - Terraform で作ったアラートルール・通知先・通知ポリシーは画面では編集できない（provisioned）。ダッシュボードは画面で変えられるが、次の `apply` で戻る

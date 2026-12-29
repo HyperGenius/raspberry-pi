@@ -52,6 +52,19 @@ locals {
   article_summary_auth_error_expr  = "max by (instance) (article_summary_last_auth_error{${local.selector}})"
   article_summary_other_error_expr = "max by (instance) (1 - article_summary_last_success{${local.selector}}) unless on (instance) (${local.article_summary_auth_error_expr} == 1)"
 
+  # msbs-next の定期バトル（roles/msbs_batch の msbs-batch-metrics が textfile に書く msbs_batch_*）。
+  # msbs_batch_timer_enabled_timestamp_seconds は timer を有効にした時刻で、msbs_batch_timer_enabled: false で止めると 0 になる。
+  # 0 の間はどちらのルールも出さない。Pi の再起動（textfile は tmpfs）の後も判定を続けるよう、7d の最後の値を見る
+  # （7d は msbs_batch_no_success_for より長くすること）
+  msbs_batch_no_success_seconds = tonumber(regex("^[0-9]+", var.msbs_batch_no_success_for)) * (endswith(var.msbs_batch_no_success_for, "h") ? 3600 : 60)
+  msbs_batch_timer_expr         = "max by (instance) (last_over_time(msbs_batch_timer_enabled_timestamp_seconds{${local.selector}}[7d]))"
+  msbs_batch_failed_expr        = "max by (instance) (1 - msbs_batch_last_success{${local.selector}}) and on (instance) (${local.msbs_batch_timer_expr} > 0)"
+  # 最後の成功と timer を有効にした時刻の、遅いほうからの経過秒数。有効にした直後に古い成功の時刻で通知せず、
+  # 一度も成功していない場合も検知する。label_replace は、or が同じラベルの系列を捨てないようにするため
+  msbs_batch_since_success_expr = "time() - max by (instance) (label_replace(max_over_time(msbs_batch_last_success_timestamp_seconds{${local.selector}}[7d]), \"since\", \"success\", \"\", \"\") or ${local.msbs_batch_timer_expr})"
+  # 最後の実行が失敗している間は「失敗」のルールで通知するので、重複させない
+  msbs_batch_no_success_expr = "(${local.msbs_batch_since_success_expr}) and on (instance) (${local.msbs_batch_timer_expr} > 0) unless on (instance) (msbs_batch_last_success{${local.selector}} == 0)"
+
   rules = [
     {
       name      = "空き容量の不足"
@@ -224,6 +237,26 @@ locals {
       for       = "0s"
       panel     = "container"
       summary   = "{{ $labels.instance }} の記事の要約（article-summary）の最後の実行から {{ humanizeDuration $values.A.Value }} 経っている（しきい値: ${var.article_summary_no_run_for}。systemctl status article-summary.timer を確認する）"
+    },
+    {
+      # タイムアウト・メモリ不足を含む。次の実行で成功するまで続く（1 日 1 回の実行）
+      name      = "定期バトルの失敗"
+      expr      = local.msbs_batch_failed_expr
+      evaluator = "gt"
+      threshold = 0
+      for       = var.msbs_batch_failed_for
+      panel     = "container"
+      summary   = "{{ $labels.instance }} の msbs-next の定期バトル（msbs-batch）が失敗した（journalctl -u msbs-batch を確認する。ログは再起動で消える）。docs/guide/msbs-batch.md の「失敗したとき」に従って直し、実行し直す"
+    },
+    {
+      # msbs-batch.timer が毎日実行する。timer や Pi が止まっていた場合に気づく（msbs_batch_timer_enabled: false で止めている間は出さない）
+      name      = "定期バトルが成功していない"
+      expr      = local.msbs_batch_no_success_expr
+      evaluator = "gt"
+      threshold = local.msbs_batch_no_success_seconds
+      for       = "0s"
+      panel     = "container"
+      summary   = "{{ $labels.instance }} の msbs-next の定期バトル（msbs-batch）が {{ humanizeDuration $values.A.Value }} 成功していない（しきい値: ${var.msbs_batch_no_success_for}。systemctl status msbs-batch.timer を確認する）"
     },
     {
       # 実行されていない（タスクスケジューラの停止・PC の停止・Alloy の停止など）

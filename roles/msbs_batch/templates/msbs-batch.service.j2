@@ -9,6 +9,10 @@ After=network-online.target
 Type=oneshot
 User={{ msbs_batch_user }}
 ExecStart=/bin/bash {{ msbs_batch_script }}
+# 失敗・タイムアウト・メモリ不足でも、結果をメトリクスに書く（Terraform のアラートが使う）。
+# 書き込み先は root のディレクトリなので、+ を付けて、これだけを root で、下の制限なしで実行する。
+# RuntimeDirectory= は、共有のディレクトリの所有者を {{ msbs_batch_user }} に変えてしまうので使わない
+ExecStopPost=+{{ msbs_batch_metrics_command | join(' ') }}
 TimeoutStartSec={{ msbs_batch_timeout }}
 # 書き込めるのは、クローンと uv のデータがあるホームだけ
 ProtectSystem=strict
