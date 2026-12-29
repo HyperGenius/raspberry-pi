@@ -25,35 +25,42 @@ ansible-playbook playbooks/site.yml --limit rpi-01 --tags silverbullet,alloy --a
 # Mac（~/.local/bin に入る）
 curl -fsSL https://silverbullet.md/install-sb.sh | sh -s -- --version 3.0.1
 pbpaste | sb space add http://192.168.10.55:8082/memo --name memo --auth token
-sb fs ls
+sb --space memo fs ls
 ```
 
 ```powershell
 # Windows（未検証）
 $env:SB_VERSION = "3.0.1"; irm https://silverbullet.md/install-sb.ps1 | iex
 Get-Clipboard | sb space add http://192.168.10.55:8082/memo --name memo --auth token
-sb fs ls
+sb --space memo fs ls
 ```
 
-### 3. Claude Code に使い方を教える
+### 3. スキルを入れる
 
-どのリポジトリからも使うので、`~/.claude/CLAUDE.md` に書く。例:
+使い方はスキル（[.claude/skills/silverbullet/SKILL.md](../../.claude/skills/silverbullet/SKILL.md)）にまとめてある。どのリポジトリからも使えるように、このリポジトリの直下で実行して、個人用のスキルとしてコピーする。スキルを直したときも、同じコマンドで入れ直す。
 
-```markdown
-## 使い捨てのドキュメント（SilverBullet）
+```sh
+mkdir -p ~/.claude/skills/silverbullet
+cp .claude/skills/silverbullet/SKILL.md ~/.claude/skills/silverbullet/
+```
 
-メモ、Issue を起票する前の整理、開発のマイルストーンは、`sb --space memo` で SilverBullet に置く。仕様と正本は GitHub のリポジトリ。
+「SilverBullet に書いて」などと頼むと読み込まれる。`/silverbullet` でも呼び出せる。
 
-- 一覧 `sb fs ls inbox/`、検索 `sb search <語>`、読む `sb fs read inbox/<名前>.md`
-- 新規は `sb fs write --create inbox/<名前>.md < file`。`--overwrite` は使わない
-- 直すときは、`sb fs stat <path> --json` の `revision` を控えてから読み、`sb fs edit <path> --revision '<revision>' --old ... --new ...` で必要な箇所だけを変える。`revision_conflict` になったら、人が編集しているので読み直す
-- 決まったことは Issue か docs/ に移し、ページにはリンクだけを残す
-- 秘密情報は書かない。ページの削除は、頼まれたときだけ行う
+## リポジトリ用のスペースを足す
+
+スペース名はリポジトリ名に合わせる（例: `msbs-next`）。
+
+1. `http://192.168.10.55:8082/.dashboard/` で、名前がリポジトリ名、URL が `/<リポジトリ名>` のスペースを作る。認証なしで読める設定にしない（Ansible が失敗する）
+2. 使う PC ごとに、`sb` に登録する（トークンをクリップボードにコピーしてから実行する）
+
+```sh
+pbpaste | sb space add http://192.168.10.55:8082/<リポジトリ名> --name <リポジトリ名> --auth token
+sb --space <リポジトリ名> fs ls
 ```
 
 ## ページを整理する
 
-- 書きかけは `inbox/`、終わったものと 30 日触っていないものは `archive/` に置く
+- 置き場所は、そのスペースに既にあるページに合わせる。決まっていなければ、書きかけは `inbox/`、終わったものと 30 日触っていないものは `archive/` に置く
 - 間違えて変えた・消したページは、画面の履歴（revisions）から戻せる
 
 ## バックアップと復元
