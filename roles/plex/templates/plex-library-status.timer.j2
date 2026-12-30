@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Write the status of the Plex library (timer)
+
+[Timer]
+OnCalendar={{ plex_library_status_schedule }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

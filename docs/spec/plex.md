@@ -61,6 +61,19 @@
 - Ansible は、反映のたびに `--dry-run` で実行し（何も消さない）、Plex の API を読めること・消す予定のものを表示する。API の応答が正しくなければ失敗する
 - メトリクス（`plex_cleanup_*`）は Terraform のアラート「Plex の視聴済み削除が実行されていない」「Plex の視聴済み削除の失敗」が使う（[grafana-cloud.md](grafana-cloud.md)）。名前を変えるときは Terraform と同じ PR で直す
 
+## ライブラリの状態を PC に渡す（plex-library-status）
+
+PC の [`Upload-Encoded.ps1`](windows-scripts.md#アーカイブから-pi-のライブラリへ補充するscriptsupload-encodedps1) が、番組ごとに送る件数を決めるために読む。`plex_library_status_dir` を指定したときだけ入る（`plex_cleanup_enabled` が必要）。
+
+| 変数 | 既定 | 内容 |
+|---|---|---|
+| `plex_library_status_dir` | `""`（`rpi-01` は `/mnt/share/library-status`） | `library-status.json` を置くディレクトリ（USB の ext4 上。role が作る）。SFTPGo の `encoder` に `/status` として読み取り専用で見せる |
+| `plex_library_status_schedule` | `*-*-* *:05:00` | 書き出す時刻（毎時） |
+
+- `plex-library-status.service` が `plex-cleanup --status-file` を実行する。何も消さない。書き込めるのはこのディレクトリだけ
+- 内容は `generated_at`（Unix 時刻）、`free_bytes` / `total_bytes`（ライブラリのディスク）、`watched`（視聴済みのファイルの、ライブラリからの相対パス）
+- Plex の API を読めないときは書かずに失敗し、前の JSON が残る。PC は古い JSON を使わないので、アップロードが止まる（視聴済みを 0 件と誤解して送りすぎることも、その逆もない）
+
 ## 運用規約
 
 - **リモートアクセス・Relay を有効にしない**（LAN の外に公開しない）。画面で有効にしても、次の Ansible の実行で無効に戻る

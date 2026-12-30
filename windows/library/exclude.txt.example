@@ -1,0 +1,8 @@
+# Copy to exclude.txt (git-ignored) and edit. UTF-8. One entry per line; lines starting with # are ignored.
+# Shows and files that Upload-Encoded.ps1 must not send to the Pi. Nothing is deleted from the Pi.
+#
+# show          excludes the whole folder of the show (the exact folder name in UPLOAD_SOURCE_DIR)
+# show/text     excludes the files of the show whose name contains the text (case-insensitive, no wildcards)
+#
+# EXAMPLE_SHOW
+# EXAMPLE_SHOW/20240101

@@ -13,6 +13,9 @@ Plex の API でライブラリの項目を読み、viewCount が 1 以上で、
   - --dry-run では消さずに、消すものを表示する
   - 空になったディレクトリは消す（ライブラリのディレクトリ自体は残す）
 アカウントは 1 つの前提（Plex のオーナーの viewCount で判定する）。
+
+--status-file を付けると、何も消さずに、視聴済みのファイルの一覧と空き容量を JSON に書き出して終わる（plex-library-status.service）。
+PC の Upload-Encoded.ps1 が、送る件数を決めるために読む。Plex の API を読めないときは書かない（PC は古い JSON を使わない）。
 """
 
 import argparse
@@ -151,6 +154,28 @@ def write_metrics(path, now, success, deleted, deleted_bytes, candidates, failed
     os.replace(f.name, path)
 
 
+def write_status(path, watched, maps, now):
+    """視聴済みのファイル（ライブラリからの相対パス）と、ライブラリのディスクの空き容量を JSON に書く。"""
+    files = set()
+    for _, _, _, container_file in watched:
+        located = to_host_path(container_file, maps)
+        if located:
+            files.add(os.path.relpath(located[1], located[0]))
+    disk = os.statvfs(maps[0][1])
+    status = {
+        "generated_at": now,
+        "free_bytes": disk.f_bavail * disk.f_frsize,
+        "total_bytes": disk.f_blocks * disk.f_frsize,
+        "watched": sorted(files),
+    }
+    # 書きかけのファイルを PC に読ませない
+    with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(os.path.abspath(path)), prefix=".library-status.", delete=False, encoding="utf-8") as f:
+        json.dump(status, f, ensure_ascii=False)
+    os.chmod(f.name, 0o644)
+    os.replace(f.name, path)
+    log(f"書き出した: {path}（視聴済み {len(files)} 件、空き {status['free_bytes']} bytes）")
+
+
 def main():
     # systemd のサービスは LANG がないことがある。ログ（日本語）が文字化けや例外にならないようにする
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -162,8 +187,20 @@ def main():
     parser.add_argument("--max-deletes", type=int, default=30)
     parser.add_argument("--metrics-file", help="書き出す .prom ファイル（textfile コレクタが読む）")
     parser.add_argument("--dry-run", action="store_true", help="消さずに、消すものを表示する")
+    parser.add_argument("--status-file", help="何も消さずに、視聴済みの一覧と空き容量をこの JSON に書いて終わる（--map は 1 つ）")
     args = parser.parse_args()
     maps = parse_maps(args.map)
+
+    if args.status_file:
+        if len(maps) != 1:
+            raise SystemExit("--status-file を使うときの --map は 1 つにすること")
+        try:
+            token = read_token(args.preferences_file)
+            write_status(args.status_file, watched_items(args.plex_url.rstrip("/"), token, maps), maps, int(time.time()))
+        except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+            log(f"ERROR 書き出せない（前の JSON を残す）: {e}")
+            sys.exit(1)
+        sys.exit(0)
 
     deleted = failed = deleted_bytes = candidates = 0
     success = False

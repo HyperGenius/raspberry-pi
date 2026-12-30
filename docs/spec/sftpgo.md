@@ -32,6 +32,7 @@ sftpgo_share_dir: /mnt/share/encoded
 sftpgo_allowed_networks: [192.168.10.0/24]
 sftpgo_folders:
   recorded: /mnt/data/recorded
+  status: /mnt/share/library-status   # ライブラリの状態（roles/plex の plex-library-status が作って書く）
   data: /mnt/share/encoded   # ライブラリ（rpi-01 は library_dir。「ライブラリの置き場所」を参照）
   share: /mnt/share
 sftpgo_users:
@@ -42,9 +43,11 @@ sftpgo_users:
       /: [list]
       /recorded: [list, download, delete]
       /encoded: [list, upload, create_dirs]
+      /status: [list, download]
     virtual_folders:      # 仮想パス: sftpgo_folders の名前
       /recorded: recorded
       /encoded: data
+      /status: status
   - name: genius
     password_hash: "{{ vault_sftpgo_genius_password_hash }}"
     root: empty

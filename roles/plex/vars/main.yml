@@ -14,6 +14,7 @@ plex_preferences_file: "{{ plex_data_dir }}/config/Library/Application Support/P
 plex_cleanup_script: /usr/local/libexec/plex-cleanup
 plex_cleanup_metrics_file: /run/compose-metrics/plex_cleanup.prom
 plex_cleanup_units: [plex-cleanup.service, plex-cleanup.timer]
+plex_library_status_units: [plex-library-status.service, plex-library-status.timer]
 # コンテナ内のパス=ホストのパス（plex-cleanup の --map）
 plex_cleanup_maps: "{{ plex_media_dirs | map(attribute='name') | map('regex_replace', '^', '/data/') | zip(plex_media_dirs | map(attribute='source')) | map('join', '=') | list }}"
 
