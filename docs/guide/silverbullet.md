@@ -6,7 +6,7 @@
 
 ```sh
 ansible-vault edit inventories/home/vault.yml      # vault_silverbullet_password（8 文字以上）を追加
-ansible-playbook playbooks/site.yml --limit rpi-01 --tags silverbullet,alloy --ask-vault-pass
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags silverbullet,alloy
 ```
 
 `http://192.168.10.55:8082/memo/` を PC・スマホのブラウザで開き、`silverbullet_user` でログインする。

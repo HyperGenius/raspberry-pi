@@ -10,7 +10,7 @@ timer を止めたまま導入し、手動の実行で確かめてから有効�
 
 ```sh
 ansible-vault edit inventories/home/vault.yml      # vault_msbs_batch_database_url を追加（msbs-next の backend/.env の NEON_DATABASE_URL と同じ値）
-ansible-playbook playbooks/site.yml --limit rpi-01 --tags msbs_batch --ask-vault-pass
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags msbs_batch
 ```
 
 ほかのサービスのコンテナは再起動しない。
@@ -50,7 +50,7 @@ vault に 2 つの項目を足して、role を実行する。値の取得方法
 
 ```sh
 ansible-vault edit inventories/home/vault.yml      # vault_msbs_batch_slack_webhook_url と vault_msbs_batch_notify_user_ids を追加
-ansible-playbook playbooks/site.yml --limit rpi-01 --tags msbs_batch --ask-vault-pass
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags msbs_batch
 ```
 
 次にバトルを処理したときから届く。すぐ確かめるなら、エントリーしてから `sudo systemctl start msbs-batch` を実行する（21:00 を待たずに、本番のバトルを処理する）。

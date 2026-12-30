@@ -61,7 +61,7 @@
 - ログはファイルに書かず、標準出力（Docker の json-file、daemon.json でローテーション）に出す
 - 設定ファイル・compose.yml を変更すると `epgstation.service` を再起動する。**録画中・配信中のものは止まる**ので、録画のない時間に実行する
 - 最後に、コンテナが 3 つとも起動していること、Mirakurun のチューナーが使えること、コンテナ内で B-CAS カードを読めること、EPGStation の UID でハードウェアエンコーダを使えること、EPGStation の API が応答することを確認する
-- vault を読み込むため、実行には `--ask-vault-pass` が必要。チューナー・カードリーダーの実機が必要なため `hardware` タグを付けている。単独で実行する場合は `--tags epgstation`
+- vault を読み込むため、実行には [vault のパスワード](../guide/setup-pi.md#vault-のパスワードをキーチェーンに登録する)が必要。チューナー・カードリーダーの実機が必要なため `hardware` タグを付けている。単独で実行する場合は `--tags epgstation`
 
 ## 運用規約
 

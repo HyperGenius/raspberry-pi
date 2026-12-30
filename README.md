@@ -12,22 +12,23 @@ Raspberry Pi のプロビジョニング用 IaC（Ansible）と、監視（Grafa
 | `playbooks/` | `site.yml`（エントリポイント）、`prepare_sd.yml`（初回起動前に Mac 上で SD カードの bootfs を準備する） |
 | `roles/` | Ansible の role（[仕様](#仕様docsspec)を参照） |
 | `terraform/grafana-cloud/` | Grafana Cloud のダッシュボード・アラート・Slack への通知 |
+| `bin/` | Mac 用のスクリプト（`vault-pass`: vault のパスワードをキーチェーンから取り出す） |
 | `scripts/` | Windows PC 用の PowerShell スクリプト（録画のコピー、エンコードの登録、アップロード、スリープ、Alloy の導入） |
 | `windows/` | Windows PC 側の設定のテンプレート（Alloy、タスクスケジューラ、Amatsukaze） |
 | `docs/` | 仕様（`spec/`）と手順（`guide/`） |
 
 ## 使い方
 
-Mac で実行する。初めて使うときは、先に [Raspberry Pi の準備](docs/guide/setup-pi.md)を行う（vault と SD カードを作る）。
+Mac で実行する。初めて使うときは、先に [Raspberry Pi の準備](docs/guide/setup-pi.md)を行う（vault のパスワードをキーチェーンに登録し、vault と SD カードを作る）。
 
 ```sh
 ansible-galaxy collection install -r requirements.yml
 
 # 全台（sftpgo・epgstation・freshrss・silverbullet・msbs_batch・monitoring グループのホストがあるため vault のパスワードが必要）
-ansible-playbook playbooks/site.yml --ask-vault-pass
+ansible-playbook playbooks/site.yml
 
 # 特定のホストだけ
-ansible-playbook playbooks/site.yml --limit rpi-01 --ask-vault-pass
+ansible-playbook playbooks/site.yml --limit rpi-01
 
 # 特定の role だけ（タグは role の名前。vault が必要かは各 role の仕様を見る）
 ansible-playbook playbooks/site.yml --limit rpi-01 --tags docker --check --diff   # 予定を確認

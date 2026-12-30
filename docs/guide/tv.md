@@ -6,7 +6,7 @@
 
 ```sh
 ansible-vault edit inventories/home/vault.yml      # vault_epgstation_db_password を追加
-ansible-playbook playbooks/site.yml --limit rpi-01 --tags epgstation --ask-vault-pass
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags epgstation
 ```
 
 ### チャンネルスキャン

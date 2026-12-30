@@ -16,7 +16,7 @@
    ```
 
 ```sh
-ansible-playbook playbooks/site.yml --limit rpi-01 --tags alloy --ask-vault-pass
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags alloy
 ```
 
 送られているメトリクスは、Grafana Cloud の Explore で `{instance="rpi-01"}` などを指定して確認する。使用量（アクティブ系列）は Administration → Cost management（Usage）で確認する。

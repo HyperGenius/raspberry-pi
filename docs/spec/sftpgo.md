@@ -72,7 +72,7 @@ sftpgo_users:
 - bind mount は `create_host_path: false` にし、systemd のユニットで USB のマウントを待つ。USB がマウントされていなければ起動しない（SD カード上のディレクトリを公開しない）
 - `compose.yml` / `users.json` を変更すると、`sftpgo.service` を再起動してコンテナを作り直す（接続中の転送は切れる）
 - 最後に、コンテナの bind mount が `sftpgo_share_dir`、`sftpgo_folders`、`sftpgo_tmp_dir`、`users.json` だけであること、`users.json` を読み込めたこと（ログに `data loading failed` がないこと）、`/healthz` が `ok` を返すことを確認する
-- vault を読み込むため、実行には `--ask-vault-pass` が必要。vault は `sftpgo` タグのタスクでだけ読み込むので、`--tags docker` などでは不要
+- vault を読み込むため、実行には [vault のパスワード](../guide/setup-pi.md#vault-のパスワードをキーチェーンに登録する)が必要。vault は `sftpgo` タグのタスクでだけ読み込むので、`--tags docker` などでは不要
 - 単独で実行する場合は `--tags sftpgo`
 
 ## ライブラリの置き場所（`library_dir`）
