@@ -7,7 +7,7 @@
 ```sh
 openssl passwd -6                                  # パスワードのハッシュを生成
 ansible-vault edit inventories/home/vault.yml      # vault_sftpgo_encoder_password_hash などを追加
-ansible-playbook playbooks/site.yml --limit rpi-01 --tags sftpgo --ask-vault-pass
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags sftpgo
 ```
 
 ## ライブラリを移す
@@ -19,7 +19,7 @@ sudo install -d -o 1000 -g 1000 -m 0755 /mnt/share/encoded
 sudo systemctl stop plex                       # 移動中にスキャンさせない
 sudo rsync -a --remove-source-files /mnt/data/encoded/ /mnt/share/encoded/
 sudo find /mnt/data/encoded -mindepth 1 -type d -empty -delete
-ansible-playbook playbooks/site.yml --limit rpi-01 --tags sftpgo,plex --ask-vault-pass   # Mac で実行
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags sftpgo,plex   # Mac で実行
 ```
 
 - Plex のコンテナ内のパス（`/data/encoded`）は変わらないので、Plex のスキャンで項目は作り直されず、視聴履歴は残る。反映後、`http://192.168.10.55:32400/web` でライブラリが見えること、`genius` で `/share/encoded` のファイルを削除できないことを確認する

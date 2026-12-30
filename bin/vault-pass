@@ -1,0 +1,11 @@
+#!/bin/sh
+# ansible-vault のパスワードを macOS のキーチェーンから取り出す（ansible.cfg の vault_password_file）。
+# 登録の手順は docs/guide/setup-pi.md
+set -eu
+
+service=raspberry-pi-ansible-vault
+
+if ! security find-generic-password -a "$(id -un)" -s "$service" -w; then
+  echo "キーチェーンから ${service} を取り出せません。docs/guide/setup-pi.md の手順で登録するか、--ask-vault-pass を付けてください" >&2
+  exit 1
+fi

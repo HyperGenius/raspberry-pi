@@ -90,7 +90,7 @@ Alloy の導入（初回だけ。管理者権限の PowerShell で）:
 
    ```sh
    ansible-playbook playbooks/site.yml --limit rpi-01 --tags plex
-   ansible-playbook playbooks/site.yml --limit rpi-01 --tags sftpgo --ask-vault-pass
+   ansible-playbook playbooks/site.yml --limit rpi-01 --tags sftpgo
    ```
 
 2. `.env.ps1` に `UPLOAD_SOURCE_DIR`（番組ごとのフォルダがあるアーカイブ）を書く（日本語を含むなら UTF-8 BOM 付きで保存する）

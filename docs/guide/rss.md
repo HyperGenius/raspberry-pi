@@ -8,7 +8,7 @@
 
 ```sh
 ansible-vault edit inventories/home/vault.yml      # vault_freshrss_password / vault_freshrss_api_password を追加
-ansible-playbook playbooks/site.yml --limit rpi-01 --tags freshrss,alloy --ask-vault-pass
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags freshrss,alloy
 ```
 
 `http://192.168.10.55:8081/` を PC・スマホのブラウザで開き、`freshrss_user` でログインする。最初の記事は、次の定期取得（最大 30 分後）で入る。すぐに取得するには次を実行する。
@@ -78,7 +78,7 @@ sudo systemctl restart freshrss
 ### 実行する
 
 ```sh
-ansible-playbook playbooks/site.yml --limit rpi-01 --tags rss_embedding --ask-vault-pass
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags rss_embedding
 
 # rpi-01 で実行。すぐに取り込む（初回はすべての記事を計算する）
 sudo systemctl start --no-block rss-embedding
@@ -119,7 +119,7 @@ sudo systemctl start --no-block rss-embedding
 
 ```sh
 ansible-vault edit inventories/home/vault.yml
-ansible-playbook playbooks/site.yml --limit rpi-01 --tags freshrss,rss_embedding,article_summary --ask-vault-pass
+ansible-playbook playbooks/site.yml --limit rpi-01 --tags freshrss,rss_embedding,article_summary
 
 # rpi-01 で実行。翌朝を待たずに、ラベルを取り込んで要約する
 sudo systemctl start rss-embedding && sudo systemctl start --no-block article-summary
@@ -134,7 +134,7 @@ journalctl -fu article-summary
 
 1. Claude Console で新しいキーを作る（古いキーはまだ消さない）
 2. vault の `vault_anthropic_api_key` と、`inventories/home/host_vars/rpi-01.yml` の `article_summary_api_key_expires_on` を**両方**変える（期限のないキーなら `""`）
-3. `ansible-playbook playbooks/site.yml --limit rpi-01 --tags article_summary --ask-vault-pass`
+3. `ansible-playbook playbooks/site.yml --limit rpi-01 --tags article_summary`
 4. rpi-01 で `sudo systemctl start article-summary` を実行し、成功することを確かめる（期限の日付もこの実行でメトリクスに反映され、通知が解消する）
 5. Claude Console で古いキーを消す
 

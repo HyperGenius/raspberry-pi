@@ -50,7 +50,7 @@
       tags: [time_sync]
 
 # SFTPGo で USB のディレクトリを LAN に公開する（sftpgo グループのホストだけ）。
-# ユーザーのパスワードのハッシュを vault から読み込むため --ask-vault-pass が必要。
+# ユーザーのパスワードのハッシュを vault から読み込むため vault のパスワードが必要。
 # vault は sftpgo タグのタスクを実行するときだけ読み込む（--tags docker などでは不要）
 - name: Serve files with SFTPGo
   hosts: sftpgo
@@ -66,7 +66,7 @@
       tags: [sftpgo]
 
 # Mirakurun + EPGStation でテレビ番組を録画する（epgstation グループのホストだけ）。
-# DB のパスワードを vault から読み込むため --ask-vault-pass が必要
+# DB のパスワードを vault から読み込むため vault のパスワードが必要
 - name: Record TV with Mirakurun and EPGStation
   hosts: epgstation
   become: true
@@ -90,7 +90,7 @@
       tags: [plex]
 
 # FreshRSS で RSS を集約する（freshrss グループのホストだけ）。
-# ユーザーのパスワードを vault から読み込むため --ask-vault-pass が必要
+# ユーザーのパスワードを vault から読み込むため vault のパスワードが必要
 - name: Aggregate feeds with FreshRSS
   hosts: freshrss
   become: true
@@ -111,7 +111,7 @@
       tags: [article_summary]
 
 # SilverBullet で使い捨てのドキュメントを共同編集する（silverbullet グループのホストだけ）。
-# 管理者のパスワードを vault から読み込むため --ask-vault-pass が必要
+# 管理者のパスワードを vault から読み込むため vault のパスワードが必要
 - name: Share notes with SilverBullet
   hosts: silverbullet
   become: true
@@ -126,7 +126,7 @@
       tags: [silverbullet]
 
 # msbs-next の定期バトルのバッチを毎日実行する（msbs_batch グループのホストだけ）。
-# DB の接続文字列を vault から読み込むため --ask-vault-pass が必要
+# DB の接続文字列を vault から読み込むため vault のパスワードが必要
 - name: Run the msbs-next battle batch
   hosts: msbs_batch
   become: true
@@ -141,7 +141,7 @@
       tags: [msbs_batch]
 
 # Grafana Alloy でメトリクスを Grafana Cloud に送る（monitoring グループのホストだけ）。
-# Grafana Cloud のトークンを vault から読み込むため --ask-vault-pass が必要
+# Grafana Cloud のトークンを vault から読み込むため vault のパスワードが必要
 - name: Send metrics to Grafana Cloud with Alloy
   hosts: monitoring
   become: true
