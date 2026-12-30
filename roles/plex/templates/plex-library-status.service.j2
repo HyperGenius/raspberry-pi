@@ -1,0 +1,21 @@
+# {{ ansible_managed }}
+# 視聴済みのファイルの一覧と、ライブラリのディスクの空き容量を JSON に書き出す（plex-library-status.timer が起動する）。何も消さない
+[Unit]
+Description=Write the status of the Plex library for the upload from the PC
+Wants=plex.service
+After=plex.service
+RequiresMountsFor={{ plex_media_dirs[0].source }} {{ plex_library_status_dir }}
+
+[Service]
+Type=oneshot
+ExecStart={{ plex_cleanup_script }} --status-file {{ plex_library_status_dir }}/library-status.json --plex-url {{ plex_api_url }} --preferences-file "{{ plex_preferences_file }}" --map {{ plex_cleanup_maps[0] }}
+
+# 書き込めるのは JSON のディレクトリだけ
+ProtectSystem=strict
+ReadWritePaths={{ plex_library_status_dir }}
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+# 録画・エンコード・視聴を邪魔しない
+Nice=10
+IOSchedulingClass=idle

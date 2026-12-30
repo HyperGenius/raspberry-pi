@@ -32,6 +32,13 @@ plex_cleanup_max_deletes: 30
 # systemd の OnCalendar の書式。EPGStation の録画・Plex の視聴が少ない時間にする
 plex_cleanup_schedule: "*-*-* 04:30:00"
 
+# ---- ライブラリの状態の書き出し（plex-library-status）----
+# 視聴済みのファイルの一覧と空き容量を <ディレクトリ>/library-status.json に書く（USB の ext4 上。空なら入れない）。
+# PC の Upload-Encoded.ps1 が SFTPGo で読み、番組ごとに送る件数を決める
+plex_library_status_dir: ""
+# systemd の OnCalendar の書式。PC は UPLOAD_STATUS_MAX_AGE_HOURS（既定 3 時間）より古いものを使わない
+plex_library_status_schedule: "*-*-* *:05:00"
+
 # サーバーの設定（Plex の API の /:/prefs で設定する。画面で変えても次の実行で戻る）。
 # キーは Plex の設定の id（https://support.plex.tv/articles/201105343-advanced-hidden-server-settings/ など）。
 # ここにない設定は Plex の画面で変えてよい

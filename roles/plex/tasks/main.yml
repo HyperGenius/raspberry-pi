@@ -333,3 +333,8 @@
 - name: Delete the watched files with plex-cleanup
   ansible.builtin.import_tasks: cleanup.yml
   tags: [plex_cleanup]
+
+# ---- ライブラリの状態の書き出し（plex-library-status）----
+- name: Write the status of the library for the PC
+  ansible.builtin.import_tasks: library_status.yml
+  tags: [plex_cleanup]

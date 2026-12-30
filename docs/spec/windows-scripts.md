@@ -6,7 +6,7 @@
 |---|---|
 | `Copy-Recordings.ps1` | SFTPGo（REST API）から録画を PC へコピー（`-DeleteAfterCopy` で移動）。ログとメトリクスを書く |
 | `Add-EncodeTasks.ps1` | 録画フォルダの `*.m2ts` を、ファイル名のキーで選んだプロファイルで Amatsukaze のキューに登録（対応表は `windows/amatsukaze/encode-profiles.csv`）。ログは `<データ>\logs\encode-*.log`、登録済みは `submitted.txt` |
-| `Upload-Encoded.ps1` | `ENCODE_OUTPUT_DIR` のエンコード済みを SFTPGo の `/encoded` にアップロード（Pi のライブラリ）。アップロード済みの台帳 `<データ>\uploaded.txt` を PC 側に持つ。ログは `<データ>\logs\upload-*.log`（データは `UPLOAD_ENCODED_DATA_DIR`、既定 `%ProgramData%\UploadEncoded`） |
+| `Upload-Encoded.ps1` | アーカイブ（`UPLOAD_SOURCE_DIR`）から、番組ごとの未視聴の上限と空き容量を守って SFTPGo の `/encoded`（Pi のライブラリ）に補充する |
 | `Register-Tasks.ps1` | `windows/tasks/tasks.psd1`（`.example` をコピーして作る。Git 管理外）の定義どおりに `\MyTasks\CopyRecordings` と `\MyTasks\SleepAfterCopy` を登録する（管理者権限）。冪等。`-WhatIf` で差分だけ表示 |
 | `Install-Alloy.ps1` | Grafana Alloy の導入と設定の配置（管理者権限） |
 | `Sleep-Computer.ps1` | タスクに起こされた PC をスリープに戻す（`\MyTasks\SleepAfterCopy` タスクから起動） |
@@ -174,26 +174,38 @@ Copy-Recordings.ps1（タスクスケジューラ / SYSTEM）
 - ログは `<データ>\logs\encode-YYYYMMDD.log`（30 日で削除）。終了コードは、設定の誤りか登録に失敗したファイルがあれば 1、キーに合わないファイルのスキップだけなら 0
 - プロファイル名は Amatsukaze 側の名前と完全に一致させる（大文字小文字も）
 
-## エンコード済みを Pi のライブラリへアップロードする（scripts/Upload-Encoded.ps1）
+## アーカイブから Pi のライブラリへ補充する（scripts/Upload-Encoded.ps1）
 
-`ENCODE_OUTPUT_DIR` の `*.mp4` / `*.mkv`（`UPLOAD_EXTENSIONS`）を、SFTPGo の REST API で Pi の `/encoded`（`SFTPGO_UPLOAD_DIR`。ライブラリの置き場所は[ライブラリの置き場所](sftpgo.md#ライブラリの置き場所library_dir)を参照）にアップロードする。ディレクトリ構成は保つ。Pi のライブラリは Plex が配信し、視聴済みは Pi が削除する（`roles/plex` の `plex-cleanup`）ので、**PC のマスターは残る**。
+`UPLOAD_SOURCE_DIR`（番組ごとのフォルダに整理したアーカイブ）から、番組ごとに Pi の未視聴が `UPLOAD_MAX_UNWATCHED` 件になるまで、古い順に SFTPGo の REST API で Pi の `/encoded`（置き場所は[ライブラリの置き場所](sftpgo.md#ライブラリの置き場所library_dir)）へ送る。Pi は視聴済みを削除する（`roles/plex` の `plex-cleanup`）ので、見た分だけ次が補充される。**PC のマスターは残る**。
 
 | 環境変数 | 必須 | 内容 |
 |---|---|---|
-| `SFTPGO_BASE_URL` / `SFTPGO_USER` / `SFTPGO_PASSWORD` | ○ | `Copy-Recordings.ps1` と同じ。ユーザーは `/encoded` に `upload` と `create_dirs` が必要（`encoder`） |
-| `ENCODE_OUTPUT_DIR` | ○ | `Add-EncodeTasks.ps1` と同じ（エンコード済みの保存先） |
+| `SFTPGO_BASE_URL` / `SFTPGO_USER` / `SFTPGO_PASSWORD` | ○ | `Copy-Recordings.ps1` と同じ。`/encoded` に `upload` と `create_dirs`、`/status` に `download` が必要（`encoder`） |
+| `UPLOAD_SOURCE_DIR` | ○ | アーカイブ。直下のフォルダを番組とみなす（直下のファイルは対象外） |
+| `UPLOAD_MAX_UNWATCHED` | | 番組ごとの未視聴の上限（既定 10） |
+| `UPLOAD_MIN_FREE_PERCENT` | | 送ったあとに残す空き容量（既定 15%。空き容量のアラートの 10% より手前で止める） |
+| `UPLOAD_INCLUDE_SUBFOLDERS` | | `1` なら番組フォルダのサブフォルダも送る（既定 `0`） |
+| `UPLOAD_EXCLUDE_FILE` | | 除外リスト（既定 `windows\library\exclude.txt`。なければ除外なし。指定したのにファイルがなければ失敗） |
 | `SFTPGO_UPLOAD_DIR` | | アップロード先（既定 `/encoded`） |
 | `UPLOAD_EXTENSIONS` | | 対象の拡張子（カンマ区切り、既定 `.mp4,.mkv`） |
+| `UPLOAD_STATUS_PATH` / `UPLOAD_STATUS_MAX_AGE_HOURS` | | ライブラリの状態の JSON（既定 `/status/library-status.json`）と、使える古さ（既定 3 時間） |
 | `UPLOAD_ENCODED_DATA_DIR` | | ログと台帳のフォルダ（既定 `%ProgramData%\UploadEncoded`） |
 
-- **アップロード済みの台帳**（`<データ>\uploaded.txt`、`相対パス|サイズ`）を PC 側に持つ。台帳にあるファイルは、Pi から消えても二度とアップロードしない（Pi が視聴済みを消すので、Pi の中身では判断できない）。もう一度上げたいファイルは、その行を消す
-- アップロード後に Pi の一覧で名前とサイズを確かめてから、台帳に記録する。失敗したファイルは記録せず、次の実行でやり直す。Pi にすでに同じ名前・同じサイズのファイルがあれば、アップロードせずに記録する。同じ名前で違うサイズなら、上書きせずに失敗にする（`encoder` に上書きの権限はない）
-- 更新から `-MinAgeMinutes`（既定 10）以内のファイルは、エンコード中かもしれないので次の実行に回す。`Sleep-Computer.ps1 -UploadAfterEncode` は、キューが空になってから実行するので `0` を渡す
-- ログは `<データ>\logs\upload-YYYYMMDD.log`（30 日で削除）。終了コードは、設定・認証のエラーか失敗したファイルがあれば 1。メトリクスは出していない（失敗はログで確認する）
+- **未視聴の数え方**: Pi の番組フォルダにある対象の拡張子のファイルのうち、[ライブラリの状態](plex.md#ライブラリの状態を-pc-に渡すplex-library-status)の `watched` にないもの。Plex がまだスキャンしていないファイルも未視聴と数える。視聴済みで、まだ消えていない（猶予期間中の）ファイルは数えない
+- すでに上限を超えている番組には送らないだけで、Pi からは何も消さない
+- **順番**: ファイル名の先頭の日付（`yyyyMMdd`）の古い順。日付のないファイルは最後
+- **サブフォルダ**（年別など）のファイルは、既定では送らない。`UPLOAD_INCLUDE_SUBFOLDERS=1` なら送り、Pi では番組フォルダの直下に置く。どちらでも、すでに Pi にあるものは台帳に記録する
+- **空き容量**: JSON の空き容量から、JSON が書かれた後に増えた分とこの実行で送った分を引き、次の 1 件を送ると下限を割るなら、その実行を終える（警告をログに出す。終了コードは 0）
+- **除外リスト**: 1 行に `番組フォルダ名`（番組ごと）か `番組フォルダ名/文字列`（ファイル名に文字列を含むもの）。UTF-8。アーカイブにないフォルダ名は警告する
+- JSON を読めない・古いときは、何も送らずに終了コード 1
+- **アップロード済みの台帳**（`<データ>\uploaded.txt`、`番組/ファイル名|サイズ`）を PC 側に持つ。台帳にあるファイルは、Pi から消えても二度とアップロードしない。もう一度上げたいファイルは、その行を消す。Pi にすでに同じ名前・同じサイズのファイルがあれば、上限に達している番組でも台帳に記録する
+- アップロード後に Pi の一覧で名前とサイズを確かめてから、台帳に記録する。失敗したファイルは記録せず、次の実行でやり直す。同じ名前で違うサイズなら、上書きせずに失敗にする（`encoder` に上書きの権限はない）
+- 更新から `-MinAgeMinutes`（既定 10）以内のファイルは、書き込み中かもしれないので次の実行に回す。`Sleep-Computer.ps1 -UploadAfterEncode` は `0` を渡す
+- ログは `<データ>\logs\upload-YYYYMMDD.log`（30 日で削除）。終了コードは、設定・認証・JSON のエラーか失敗したファイルがあれば 1。メトリクスは出していない（失敗はログで確認する）
 
 ### 実装（Upload-Encoded.ps1）
 
-- **台帳（`uploaded.txt`）が正。Pi の一覧では「上げるべきか」を決めない。** Pi は視聴済みのファイルを消す（`roles/plex` の `plex-cleanup`）ので、「Pi にないから上げる」と書くと、消されたファイルを毎日上げ直す。Pi の一覧は、アップロード後の検証と、すでにあるファイルの検出にだけ使う
+- **台帳（`uploaded.txt`）が正。Pi の一覧では「上げるべきか」を決めない。** Pi は視聴済みのファイルを消す（`roles/plex` の `plex-cleanup`）ので、「Pi にないから上げる」と書くと、消されたファイルを毎日上げ直す。Pi の一覧は、未視聴の件数、アップロード後の検証、すでにあるファイルの検出に使う
 - `Sleep-Computer.ps1 -UploadAfterEncode` は子プロセスで実行する（`Add-EncodeTasks.ps1` と同じ理由: スクリプトが `exit` で終わる）。失敗してもスリープの判定は変えない。実行中は `KeepAwake` で Windows の自動スリープを止める
 - メトリクスは出していない。アップロードの失敗を Grafana で通知したくなったら、`Copy-Recordings.ps1` の `Write-Metrics` と同じ形で `.prom` を書き、Alloy の設定とアラート（Terraform）を同じ PR で足す
 - 途中で落ちても、台帳に記録のないファイルは次の実行でやり直す（SFTPGo はアトミックにアップロードする）

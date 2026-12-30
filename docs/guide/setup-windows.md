@@ -76,21 +76,35 @@ Alloy の導入（初回だけ。管理者権限の PowerShell で）:
 - `SleepAfterCopy` の `Arguments` に `'-WaitForEncode'`: Amatsukaze のキューが空になるまでスリープしない
 - `SleepAfterCopy` の `ExecutionTimeLimitHours` を 14 にする: 1 時間のままだと、エンコード待ちの途中でタスクが止められる（`-MaxEncodeWaitHours` の既定 12 より長くする）
 
-- `SleepAfterCopy` の `Arguments` に `'-UploadAfterEncode'` を足すと、エンコードが終わったあと（スリープの前）に、エンコード済みのファイルを Pi のライブラリへアップロードする（次の節）
+- `SleepAfterCopy` の `Arguments` に `'-UploadAfterEncode'` を足すと、エンコードが終わったあと（スリープの前）に、アーカイブから Pi のライブラリへ補充する（次の節）
 - **Amatsukaze 自身の「終了後の動作」（スリープ）は「何もしない」にする。** 有効だと、キューが空になった 45 秒後に Amatsukaze がスリープさせ、待機中の `SleepAfterCopy` が凍る（2026-11-14 に発生）。凍ったタスクは次の復帰（手動でも）で再開する。そのため、スリープの直前にもう一度、直近の復帰が **タイマーによるものか** を確かめ、手で起こした PC（電源ボタンなど）ならスリープしない（`sleep: Not sleeping: the PC was woken by something other than a timer while waiting` がログに出る）。スリープは `Sleep-Computer.ps1` に任せる
 - **Amatsukaze のサーバーはログイン中のセッションで動いている**（`AmatsukazeGUI.exe -l server`。サービスではない）。サインアウトや再起動のあとは、起動し直さないと登録に失敗する。スリープからの復帰では、ログイン状態（ロック画面）が残るので問題ない
 - 単体で毎日実行したいときは、`Add-EncodeTasks.ps1` を実行するタスクを別に登録する（`-WakeToRun` は、起こしたい場合だけ付ける）
 - Amatsukaze のサーバー（既定 `localhost:32768`）が起動していないと登録に失敗する。そのファイルは記録されず、次の実行でやり直す
 
-## エンコード済みを Pi のライブラリへアップロードする
+## アーカイブから Pi のライブラリへ補充する
 
-```powershell
-.\scripts\Upload-Encoded.ps1 -WhatIf   # アップロードするファイルを表示するだけ（何も書かない）
-.\scripts\Upload-Encoded.ps1
-```
+番組ごとに、Pi の未視聴が 10 件になるまで古い順に送る。仕様は [windows-scripts.md](../spec/windows-scripts.md#アーカイブから-pi-のライブラリへ補充するscriptsupload-encodedps1)。
 
-- 録画のあと自動で上げるには、`tasks.psd1` の `SleepAfterCopy` の `Arguments` を `@('-WaitForEncode', '-UploadAfterEncode')` にして `.\scripts\Register-Tasks.ps1` を再実行する。流れは `CopyRecordings` → `Add-EncodeTasks.ps1` → `SleepAfterCopy` → エンコード完了 → アップロード → スリープ。タイマーで起こした PC だけで動く（手で起こした PC では、エンコードの待ちもアップロードもしない）。アップロードの結果は `copy-YYYYMMDD.log` の `sleep:` の行（`upload:` 付き）に 1 行出る。スリープの判定には影響しない
-- 単体でも実行できる（タスクを別に登録する場合は、`ENCODE_OUTPUT_DIR` を使うので `Add-EncodeTasks.ps1` と同じ PC で実行する）
+1. Mac で Pi 側を反映する。`/status` のディレクトリは plex role が作るので、**初回は plex を先に**実行する（どちらもコンテナが再起動することがある。再生・転送していないときに行う）
+
+   ```sh
+   ansible-playbook playbooks/site.yml --limit rpi-01 --tags plex
+   ansible-playbook playbooks/site.yml --limit rpi-01 --tags sftpgo --ask-vault-pass
+   ```
+
+2. `.env.ps1` に `UPLOAD_SOURCE_DIR`（番組ごとのフォルダがあるアーカイブ）を書く（日本語を含むなら UTF-8 BOM 付きで保存する）
+   番組フォルダのサブフォルダ（年別など）は送らない。送るなら `UPLOAD_INCLUDE_SUBFOLDERS` を `1` にする
+3. 送りたくない番組があれば、`windows\library\exclude.txt.example` を `exclude.txt` にコピーして書く
+4. 送る予定を確かめてから実行する。初回は件数が多く時間がかかるので、手で実行しておく
+
+   ```powershell
+   .\scripts\Upload-Encoded.ps1 -WhatIf   # 予定を表示するだけ（何も書かない）
+   .\scripts\Upload-Encoded.ps1
+   ```
+
+- 毎晩自動で送るには、`tasks.psd1` の `SleepAfterCopy` の `Arguments` を `@('-WaitForEncode', '-UploadAfterEncode')` にして `.\scripts\Register-Tasks.ps1` を再実行する。流れは `CopyRecordings` → `Add-EncodeTasks.ps1` → `SleepAfterCopy` → エンコード完了 → 補充 → スリープ。タイマーで起こした PC だけで動く（手で起こした PC では、エンコードの待ちも補充もしない）。結果は `copy-YYYYMMDD.log` の `sleep:` の行（`upload:` 付き）に 1 行出る。スリープの判定には影響しない
+- PC で見たなどの理由で送りたくないファイルは、除外リストに `番組フォルダ名/日付` を書く
 
 ## テキストを音声にする
 

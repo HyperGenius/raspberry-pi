@@ -1,0 +1,114 @@
+---
+# ライブラリの状態（視聴済みの一覧と空き容量）の書き出し。PC の Upload-Encoded.ps1 が SFTPGo 経由で読む。
+# plex-cleanup のスクリプトを使うので、cleanup.yml の後に実行する
+- name: Validate plex_library_status settings
+  ansible.builtin.assert:
+    that:
+      - plex_library_status_dir == '' or plex_library_status_dir is match('^/.+[^/]$')
+      - plex_library_status_dir == '' or plex_cleanup_enabled | bool
+      - plex_library_status_dir == '' or plex_media_dirs | length == 1
+      - plex_media_dirs | map(attribute='source') | select('eq', plex_library_status_dir) | list | length == 0
+      - plex_library_status_schedule | length > 0
+    fail_msg: >-
+      plex_library_status_dir は絶対パス（末尾の / なし。使わないなら空）で、ライブラリとは別のディレクトリにすること。
+      使うときは plex_cleanup_enabled を true、plex_media_dirs を 1 つにすること
+    quiet: true
+
+- name: Check whether plex-library-status.timer is installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/plex-library-status.timer
+  register: plex_library_status_timer_stat
+
+- name: Install plex-library-status
+  when: plex_library_status_dir != ''
+  block:
+    - name: Check the plex_library_status_schedule
+      ansible.builtin.command: systemd-analyze calendar "{{ plex_library_status_schedule }}"
+      changed_when: false
+      check_mode: false  # 読み取りのみ
+
+    # USB がマウントされていなければ、パスは SD カード（/）上になる
+    - name: Find the filesystem of the parent of {{ plex_library_status_dir }}
+      ansible.builtin.command: findmnt -n -o TARGET,FSTYPE --target {{ plex_library_status_dir | dirname }}
+      register: plex_library_status_findmnt
+      changed_when: false
+      check_mode: false  # 読み取りのみ
+
+    - name: Fail unless {{ plex_library_status_dir }} is on a USB ext4 volume
+      ansible.builtin.assert:
+        that:
+          - plex_library_status_findmnt.stdout.split() | first != '/'
+          - plex_library_status_findmnt.stdout.split() | last == 'ext4'
+        fail_msg: "{{ plex_library_status_dir }} が USB の ext4 上にない（{{ plex_library_status_findmnt.stdout | regex_replace('\\s+', ' ') }}）"
+        quiet: true
+
+    - name: Create {{ plex_library_status_dir }}
+      ansible.builtin.file:
+        path: "{{ plex_library_status_dir }}"
+        state: directory
+        owner: "{{ plex_uid }}"
+        group: "{{ plex_gid }}"
+        mode: "0755"
+
+    - name: Install plex-library-status.service and plex-library-status.timer
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: /etc/systemd/system/{{ item }}
+        mode: "0644"
+      loop: "{{ plex_library_status_units }}"
+      register: plex_library_status_unit_files
+
+    # timer を有効にする前に、unit の変更を反映する（handler だとプレイの最後になる）
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: plex_library_status_unit_files is changed and not ansible_check_mode
+
+    # --check で初めて導入する場合は、ユニットがまだないので起動しない
+    - name: Enable plex-library-status.timer
+      ansible.builtin.systemd_service:
+        name: plex-library-status.timer
+        enabled: true
+        state: started
+      when: not ansible_check_mode or plex_library_status_timer_stat.stat.exists
+
+    # 失敗すれば（Plex の API を読めないなど）ここで止まる
+    - name: Write the status now
+      ansible.builtin.command: systemctl start plex-library-status.service
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Read the status
+      ansible.builtin.slurp:
+        src: "{{ plex_library_status_dir }}/library-status.json"
+      register: plex_library_status_file
+      when: not ansible_check_mode
+
+    - name: Fail unless the status is complete
+      ansible.builtin.assert:
+        that:
+          - plex_library_status.total_bytes > 0
+          - plex_library_status.free_bytes >= 0
+          - plex_library_status.watched is sequence
+        fail_msg: library-status.json の内容が正しくない（journalctl -u plex-library-status を確認すること）
+        quiet: true
+      vars:
+        plex_library_status: "{{ plex_library_status_file.content | b64decode | from_json }}"
+      when: not ansible_check_mode
+
+- name: Remove plex-library-status
+  when: plex_library_status_dir == ''
+  block:
+    - name: Stop plex-library-status.timer
+      ansible.builtin.systemd_service:
+        name: plex-library-status.timer
+        state: stopped
+        enabled: false
+      when: plex_library_status_timer_stat.stat.exists
+
+    - name: Remove the plex-library-status files
+      ansible.builtin.file:
+        path: /etc/systemd/system/{{ item }}
+        state: absent
+      loop: "{{ plex_library_status_units }}"
+      notify: Reload systemd
