@@ -273,7 +273,7 @@ try {
     $plans = @()
     foreach ($d in (Get-ChildItem -LiteralPath $sourceDir -Directory | Sort-Object Name)) {
         $show = $d.Name
-        if ($excludeShows.ContainsKey($show)) { Write-Log "Excluded: $show"; $script:excluded++; continue }
+        $showExcluded = $excludeShows.ContainsKey($show)
         $remote = @{}
         $unwatched = 0
         foreach ($r in (Get-RemoteFiles "$remoteRoot/$show")) {
@@ -282,7 +282,7 @@ try {
             if ($extensions -contains [IO.Path]::GetExtension($r.Path).ToLowerInvariant() -and -not $watched.ContainsKey("$show/$($r.Path)")) { $unwatched++ }
         }
 
-        # Subfolders are always listed, so that what is already on the Pi gets recorded; whether they are uploaded is decided below.
+        # Excluded shows and subfolders are listed too, so that what is already on the Pi gets recorded; whether they are uploaded is decided below.
         # Names start with yyyyMMdd, so the oldest comes first; names without a date go last.
         $files = @(Get-ChildItem -LiteralPath $d.FullName -File -Recurse | Where-Object { $extensions -contains $_.Extension.ToLowerInvariant() } |
             Sort-Object @{ Expression = { if ($_.Name -match '^\d{8}') { $Matches[0] } else { '99999999' } } }, Name)
@@ -291,7 +291,7 @@ try {
             $rel = "$show/$($f.Name)"
             $id = "$rel|$($f.Length)"
             if ($remote.ContainsKey($f.Name) -and $remote[$f.Name] -eq $f.Length -and -not $done.ContainsKey($id)) {
-                # Record it even if the show is full: it must not come back after the Pi has deleted it.
+                # Record it even if the show is full or excluded: it must not come back after the Pi has deleted it.
                 if ($PSCmdlet.ShouldProcess("$remoteRoot/$rel", 'Record (already on the Pi with the same size)')) {
                     Write-Log "Already on the Pi: $remoteRoot/$rel"
                     [IO.File]::AppendAllText($ledgerFile, "$id`n", $utf8)
@@ -300,6 +300,7 @@ try {
                 $done[$id] = $true
             }
             if ($done.ContainsKey($id)) { continue }
+            if ($showExcluded) { continue }
             if ($includeSubfolders -eq '0' -and $f.DirectoryName -ne $d.FullName) { continue }
             $skip = $false
             foreach ($text in $excludeText[$show]) { if ($f.Name.IndexOf($text, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $skip = $true } }
@@ -311,6 +312,7 @@ try {
             }
             $candidates += $f
         }
+        if ($showExcluded) { Write-Log "Excluded: $show"; $script:excluded++; continue }
         Write-Log "${show}: $unwatched unwatched on the Pi (limit $maxUnwatched), $($candidates.Count) not sent yet"
         $plans += [pscustomobject]@{ Show = $show; Remote = $remote; Unwatched = $unwatched; Candidates = $candidates }
     }
